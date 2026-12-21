@@ -1,0 +1,299 @@
+"""业务层:把配置、订阅数据与磁盘壁纸组合成列表/统计/详情。"""
+from __future__ import annotations
+
+import logging
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import steam, wallpapers
+from .config import ConfigStore
+from .wallpapers import WallpaperDisk
+
+log = logging.getLogger(__name__)
+
+PAGE_SIZES = (10, 20, 50)
+DEFAULT_PAGE_SIZE = 20
+
+
+def parse_int(value: Any, default: int) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_page_size(raw: Any) -> int:
+    if raw is None:
+        return DEFAULT_PAGE_SIZE
+    size = parse_int(raw, DEFAULT_PAGE_SIZE)
+    if size == 0 or size in PAGE_SIZES:
+        return size
+    return DEFAULT_PAGE_SIZE
+
+
+def normalize_page(raw: Any) -> int:
+    page = parse_int(raw, 1) if raw is not None else 1
+    return page if page > 0 else 1
+
+
+def open_in_file_manager(path: str) -> bool:
+    """在系统文件管理器中打开目录。explorer 的退出码不可靠,只要能启动就算成功。"""
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", os.path.normpath(path)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+        return True
+    except Exception:
+        return False
+
+
+class WallpaperService:
+    def __init__(self, config: ConfigStore, cache: steam.SubscriptionCache | None = None):
+        self.config = config
+        self.cache = cache or steam.SubscriptionCache()
+
+    # ------------------------------------------------------------ 路径
+    def content_dir(self) -> Path | None:
+        """content_path 覆盖 steam_library_path;两者都为空时没有内容目录。"""
+        value = self.config.get_str("content_path") or self.config.get_str("steam_library_path")
+        return Path(value) if value else None
+
+    def content_path_text(self) -> str:
+        d = self.content_dir()
+        return str(d) if d else "."
+
+    def manifest_path(self) -> Path | None:
+        override = self.config.get_str("workshop_file")
+        if override:
+            return Path(override)
+        content = self.content_dir()
+        if content is None:
+            return None
+        return content.parent.parent / steam.MANIFEST_FILE
+
+    def steam_paths(self) -> dict[str, Any]:
+        res = steam.resolve_userdata(self.config.get_str("steam_userdata_path"))
+        return {
+            "configured_userdata_path": res.configured,
+            "actual_userdata_path": str(res.actual) if res.actual else None,
+            "content_path": self.content_path_text(),
+            "using_fallback": res.using_fallback,
+        }
+
+    def _users(self) -> list[steam.UserSubscriptions]:
+        res = steam.resolve_userdata(self.config.get_str("steam_userdata_path"))
+        return self.cache.users_for(res.actual)
+
+    def reset_subscription_cache(self) -> None:
+        self.cache.invalidate()
+
+    def disk(self) -> WallpaperDisk:
+        return WallpaperDisk(self.content_dir())
+
+    # ------------------------------------------------------------ 订阅视图
+    @staticmethod
+    def split_by_view(
+        ids: list[str], users: list[steam.UserSubscriptions], user: str | None
+    ) -> tuple[set[str], set[str]]:
+        """返回 (已订阅集合, 未订阅集合)。user 为 None/'all' 时取所有用户活跃订阅的并集。"""
+        on_disk = set(ids)
+        if user in (None, "all"):
+            active: set[str] = set()
+            for u in users:
+                active |= u.active_ids()
+        else:
+            match = next((u for u in users if u.user_id == user), None)
+            if match is None:  # 不存在的用户(或没有订阅文件):两栏都为空
+                return set(), set()
+            active = match.active_ids()
+        subscribed = active & on_disk
+        return subscribed, on_disk - subscribed
+
+    @staticmethod
+    def _user_counts(wid: str, users: list[steam.UserSubscriptions]) -> tuple[int, int]:
+        total = sum(1 for u in users if wid in u.entries)
+        active = sum(1 for u in users if wid in u.entries and u.entries[wid].active)
+        return active, total
+
+    # ------------------------------------------------------------ 条目构造
+    def _item(
+        self,
+        wid: str,
+        folder: Path,
+        subscribed: bool,
+        users: list[steam.UserSubscriptions],
+        meta: wallpapers.ProjectMeta | None = None,
+        size: int | None = None,
+    ) -> dict[str, Any]:
+        meta = meta or wallpapers.read_project(folder)
+        size = wallpapers.folder_size(folder) if size is None else size
+        preview = wallpapers.find_preview(folder)
+        by_users, total_users = self._user_counts(wid, users)
+        return {
+            "id": wid,
+            "title": meta.title if meta.title is not None else f"ID: {wid}",
+            "type": meta.type,
+            "type_label": wallpapers.type_label(meta.type),
+            "content_rating": meta.content_rating,
+            "content_rating_label": wallpapers.rating_label(meta.content_rating),
+            "size": size,
+            "size_formatted": wallpapers.format_size(size),
+            "path": os.path.abspath(folder),
+            "preview_available": preview is not None,
+            "preview_type": None
+            if preview is None
+            else ("gif" if preview.suffix.lower() == ".gif" else "image"),
+            "subscribed": subscribed,
+            "subscribed_by_users": by_users,
+            "total_users": total_users,
+        }
+
+    # ------------------------------------------------------------ 列表
+    def list_wallpapers(self, args) -> dict[str, Any]:
+        user = args.get("user") or "all"
+        search = (args.get("search") or "").strip().lower()
+        wtype = args.get("wallpaper_type") or ""
+        rating = args.get("content_rating") or ""
+        page_size = normalize_page_size(args.get("page_size"))
+        legacy_page = args.get("page")
+        sub_page = normalize_page(args.get("subscribed_page", legacy_page))
+        unsub_page = normalize_page(args.get("unsubscribed_page", legacy_page))
+
+        disk = self.disk()
+        users = self._users()
+        ids = disk.list_ids()
+        subscribed_ids, unsubscribed_ids = self.split_by_view(ids, users, user)
+
+        folders = {wid: disk.content_dir / wid for wid in subscribed_ids | unsubscribed_ids}
+        metas: dict[str, wallpapers.ProjectMeta] = {}
+        filtering = bool(search or wtype or rating)
+
+        def passes_filters(wid: str) -> bool:
+            if not filtering:
+                return True
+            meta = metas.get(wid)
+            if meta is None:
+                meta = metas[wid] = wallpapers.read_project(folders[wid])
+            if search:
+                title = meta.title if meta.title is not None else f"ID: {wid}"
+                if search not in title.lower():
+                    return False
+            if wtype:
+                if wtype == "none":
+                    if meta.type is not None:
+                        return False
+                elif meta.type != wtype:
+                    return False
+            if rating:
+                if rating == "none":
+                    if meta.content_rating is not None:
+                        return False
+                elif meta.content_rating != rating:
+                    return False
+            return True
+
+        sizes: dict[str, int] = {}
+
+        def column(id_set: set[str], page: int, is_subscribed: bool) -> dict[str, Any]:
+            selected = [wid for wid in id_set if passes_filters(wid)]
+            for wid in selected:
+                sizes[wid] = wallpapers.folder_size(folders[wid])
+            selected.sort(key=lambda w: (-sizes[w], int(w)))
+            total = len(selected)
+            if page_size == 0:
+                page, total_pages, chunk = 1, 1, selected
+            else:
+                total_pages = max(1, math.ceil(total / page_size))
+                page = min(page, total_pages)
+                chunk = selected[(page - 1) * page_size : page * page_size]
+            items = [
+                self._item(wid, folders[wid], is_subscribed, users, metas.get(wid), sizes[wid])
+                for wid in chunk
+            ]
+            return {
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": total_pages,
+                "wallpapers": items,
+            }
+
+        return {
+            "subscribed": column(subscribed_ids, sub_page, True),
+            "unsubscribed": column(unsubscribed_ids, unsub_page, False),
+        }
+
+    # ------------------------------------------------------------ 统计
+    def stats(self, user: str | None) -> dict[str, Any]:
+        disk = self.disk()
+        ids = disk.list_ids()
+        subscribed_ids, unsubscribed_ids = self.split_by_view(ids, self._users(), user or "all")
+
+        def bucket(id_set: set[str]) -> dict[str, Any]:
+            size = sum(wallpapers.folder_size(disk.content_dir / w) for w in id_set)
+            return {"count": len(id_set), "size": size, "size_formatted": wallpapers.format_size(size)}
+
+        total_ids = subscribed_ids | unsubscribed_ids
+        return {
+            "total": bucket(total_ids),
+            "subscribed": bucket(subscribed_ids),
+            "unsubscribed": bucket(unsubscribed_ids),
+        }
+
+    # ------------------------------------------------------------ 用户
+    def list_users(self) -> list[dict[str, Any]]:
+        on_disk = set(self.disk().list_ids())
+        return [
+            {
+                "id": u.user_id,
+                "display_name": f"用户 {u.user_id}",
+                "subscription_count": len(u.active_ids() & on_disk),
+            }
+            for u in self._users()
+        ]
+
+    # ------------------------------------------------------------ 详情
+    def details(self, wid: str) -> dict[str, Any] | None:
+        folder = self.disk().folder_for(wid)
+        if folder is None:
+            return None
+        users = self._users()
+        if users:
+            subscribed = any(u.entries[wid].active for u in users if wid in u.entries)
+        else:  # 完全没有订阅文件时才回退到已安装清单
+            subscribed = wid in steam.parse_installed_manifest(self.manifest_path())
+        item = self._item(wid, folder, subscribed, users)
+        item["subscription_details"] = [
+            {
+                "user_id": u.user_id,
+                "time_subscribed": u.entries[wid].time_subscribed,
+                "disabled_locally": u.entries[wid].disabled_locally,
+                "is_active": u.entries[wid].active,
+            }
+            for u in users
+            if wid in u.entries
+        ]
+        item["confidence"] = "high"
+        return item
+
+    # ------------------------------------------------------------ 预览
+    def preview_file(self, wid: str) -> Path | None:
+        folder = self.disk().folder_for(wid)
+        return wallpapers.find_preview(folder) if folder else None
+
+    # ------------------------------------------------------------ 删除/打开
+    def delete(self, wid: str) -> bool:
+        return self.disk().delete(wid)
+
+    def open_folder(self, wid: str) -> bool:
+        folder = self.disk().folder_for(wid)
+        if folder is None:
+            return False
+        return open_in_file_manager(str(folder))

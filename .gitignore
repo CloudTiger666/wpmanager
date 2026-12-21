@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.idea/
+.claude/
+build/
+dist/
+config.json.bak
+config.json.tmp
+search_history.json
+search_history.json.tmp

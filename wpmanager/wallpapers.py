@@ -1,0 +1,194 @@
+"""壁纸目录的磁盘层:扫描、元数据、大小、预览图查找、安全删除。"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+_ID_RE = re.compile(r"[0-9]+")
+
+TYPE_LABELS = {"scene": "场景", "video": "视频", "web": "网页"}
+RATING_LABELS = {"Everyone": "大众级", "Questionable": "家长指导级", "Mature": "成人级(R-18)"}
+UNKNOWN_TYPE_LABEL = "未知"
+UNRATED_LABEL = "未分级"
+
+# 标准名(preview.*)与回退扫描使用不同的扩展名优先级,这是规格要求
+STANDARD_PREVIEW_EXTS = ("jpg", "jpeg", "png", "gif", "webp", "bmp", "tga")
+FALLBACK_PREVIEW_EXTS = ("jpg", "jpeg", "png", "gif", "bmp", "webp", "tga")
+FALLBACK_MAX_BYTES = 50 * 1024 * 1024  # 含
+
+PREVIEW_MIMETYPES = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "gif": "image/gif",
+    "bmp": "image/bmp",
+    "webp": "image/webp",
+    "tga": "image/x-tga",
+}
+
+
+def is_valid_id(wid: Any) -> bool:
+    return isinstance(wid, str) and _ID_RE.fullmatch(wid) is not None
+
+
+_SIZE_UNITS = ("B", "KB", "MB", "GB", "TB", "PB")
+
+
+def format_size(num_bytes: int) -> str:
+    """以 1024 为进制、保留 1 位小数的大小文本。"""
+    value = max(int(num_bytes), 0)
+    level = 0
+    while level < len(_SIZE_UNITS) - 1 and value >= 1024 ** (level + 1):
+        level += 1
+    return f"{value / 1024 ** level:.1f} {_SIZE_UNITS[level]}"
+
+
+def type_label(wtype: str | None) -> str:
+    return TYPE_LABELS.get(wtype, UNKNOWN_TYPE_LABEL) if wtype is not None else UNKNOWN_TYPE_LABEL
+
+
+def rating_label(rating: str | None) -> str:
+    return RATING_LABELS.get(rating, UNRATED_LABEL) if rating is not None else UNRATED_LABEL
+
+
+@dataclass
+class ProjectMeta:
+    title: str | None = None  # None 表示缺失
+    type: str | None = None  # 已转小写
+    content_rating: str | None = None  # 原样
+
+
+def read_project(folder: Path) -> ProjectMeta:
+    """读取 project.json。文件缺失、语法错误、带 BOM、顶层非对象,或字段类型不对时按缺失处理。"""
+    try:
+        raw = (Path(folder) / "project.json").read_bytes()
+    except OSError:
+        return ProjectMeta()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return ProjectMeta()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return ProjectMeta()
+    if not isinstance(data, dict):
+        return ProjectMeta()
+    title = data.get("title")
+    wtype = data.get("type")
+    rating = data.get("contentrating")
+    return ProjectMeta(
+        title=title if isinstance(title, str) else None,
+        type=wtype.lower() if isinstance(wtype, str) else None,
+        content_rating=rating if isinstance(rating, str) else None,
+    )
+
+
+def folder_size(folder: Path) -> int:
+    """目录内所有普通文件(含子目录)的字节数之和。符号链接不计入,也不进入链接指向的目录。"""
+    total = 0
+    for dirpath, _subdirs, names in os.walk(folder, followlinks=False):
+        for name in names:
+            try:
+                info = os.lstat(os.path.join(dirpath, name))
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    return total
+
+
+def _ext(name: str) -> str:
+    return os.path.splitext(name)[1][1:].lower()
+
+
+def find_preview(folder: Path) -> Path | None:
+    """按规格 5.2 的两步规则挑选预览图;不处理图像内容。"""
+    folder = Path(folder)
+    # 第 1 步:顶层的标准名 preview.<ext>,不限大小
+    try:
+        top = [e for e in os.scandir(folder) if e.is_file()]
+    except OSError:
+        return None
+    best: tuple[int, str, str] | None = None
+    for entry in top:
+        stem, ext = os.path.splitext(entry.name)
+        ext = ext[1:].lower()
+        if stem.lower() == "preview" and ext in STANDARD_PREVIEW_EXTS:
+            key = (STANDARD_PREVIEW_EXTS.index(ext), entry.name.lower(), entry.name)
+            if best is None or key < best:
+                best = key
+    if best is not None:
+        return folder / best[2]
+
+    # 第 2 步:递归扫描,扩展名优先级不同,且排除 >50MiB 的文件
+    candidates: list[tuple[int, int, tuple[str, ...], str, str]] = []
+    for dirpath, _dirs, files in os.walk(folder):
+        rel = os.path.relpath(dirpath, folder)
+        parts = () if rel == "." else tuple(p.lower() for p in Path(rel).parts)
+        for name in files:
+            ext = _ext(name)
+            if ext not in FALLBACK_PREVIEW_EXTS:
+                continue
+            full = os.path.join(dirpath, name)
+            try:
+                if os.path.getsize(full) > FALLBACK_MAX_BYTES:
+                    continue
+            except OSError:
+                continue
+            candidates.append(
+                (FALLBACK_PREVIEW_EXTS.index(ext), len(parts), parts, name.lower(), full)
+            )
+    if not candidates:
+        return None
+    return Path(min(candidates)[4])
+
+
+class WallpaperDisk:
+    """内容目录上的只读/删除操作。所有结果都来自实时扫描,不做缓存。"""
+
+    def __init__(self, content_dir: Path | None):
+        self.content_dir = Path(content_dir) if content_dir else None
+
+    def list_ids(self) -> list[str]:
+        if self.content_dir is None:
+            return []
+        try:
+            with os.scandir(self.content_dir) as it:
+                return [
+                    e.name
+                    for e in it
+                    if _ID_RE.fullmatch(e.name) and e.is_dir()
+                ]
+        except OSError:
+            return []
+
+    def folder_for(self, wid: str) -> Path | None:
+        """返回壁纸目录;ID 非法或目录不存在时返回 None。"""
+        if self.content_dir is None or not is_valid_id(wid):
+            return None
+        folder = self.content_dir / wid
+        return folder if folder.is_dir() else None
+
+    def delete(self, wid: str) -> bool:
+        """仅删除内容目录的直接子目录。任何可疑输入都当作失败,绝不触碰目录之外的内容。"""
+        try:
+            if self.content_dir is None or not is_valid_id(wid):
+                return False
+            real_content = os.path.realpath(self.content_dir)
+            target = os.path.join(real_content, wid)
+            if os.path.islink(target):
+                return False
+            real_target = os.path.realpath(target)
+            if os.path.normcase(os.path.dirname(real_target)) != os.path.normcase(real_content):
+                return False
+            if os.path.basename(real_target) != wid or not os.path.isdir(real_target):
+                return False
+            shutil.rmtree(real_target)
+            return not os.path.exists(real_target)
+        except Exception:
+            return False
