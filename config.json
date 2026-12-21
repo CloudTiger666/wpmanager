@@ -7,7 +7,7 @@
     "debug": true
   },
   "preview": {
-    "show": false
+    "show": true
   },
   "theme": "light",
   "repkg": {
