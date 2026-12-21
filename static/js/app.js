@@ -396,6 +396,11 @@
 
   function closeModal(m) {
     if (m.hidden) return;
+    m.querySelectorAll("video").forEach(function (v) {
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+    });
     m.hidden = true;
     var target = modalOpener && document.contains(modalOpener) ? modalOpener : $("#tabs");
     modalOpener = null;
@@ -449,13 +454,21 @@
       state.detail = w;
       var prev = $("#detail-preview");
       prev.innerHTML = "";
-      prev.appendChild(
-        !previewsVisible()
-          ? h("span", { class: "nopreview", text: "预览已隐藏" })
-          : w.preview_available
-          ? h("img", { src: "/api/wallpapers/" + w.id + "/preview", alt: w.title })
-          : h("span", { class: "nopreview", text: "无预览" })
-      );
+      if (previewsVisible() && w.type === "video" && w.media_available) {
+        prev.appendChild(h("video", {
+          controls: true,
+          preload: "metadata",
+          src: "/api/wallpapers/" + w.id + "/media",
+        }));
+      } else {
+        prev.appendChild(
+          !previewsVisible()
+            ? h("span", { class: "nopreview", text: "预览已隐藏" })
+            : w.preview_available
+            ? h("img", { src: "/api/wallpapers/" + w.id + "/preview", alt: w.title })
+            : h("span", { class: "nopreview", text: "无预览" })
+        );
+      }
       var list = $("#detail-list");
       list.innerHTML = "";
       function row(label, value) {

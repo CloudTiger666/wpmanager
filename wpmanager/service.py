@@ -360,12 +360,19 @@ class WallpaperService:
             if wid in u.entries
         ]
         item["confidence"] = "high"
+        item["media_available"] = self.media_file(wid) is not None
         return item
 
     # ------------------------------------------------------------ 预览
     def preview_file(self, wid: str) -> Path | None:
         folder = self.disk().folder_for(wid)
         return self.disk_cache.preview(folder) if folder else None
+
+    def media_file(self, wid: str) -> Path | None:
+        folder = self.disk().folder_for(wid)
+        if folder is None:
+            return None
+        return wallpapers.find_video(folder, self.disk_cache.meta(folder))
 
     # ------------------------------------------------------------ 解包
     def extract_items(self, ids: Any) -> list[repkg.ExtractItem]:

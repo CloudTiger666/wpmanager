@@ -33,6 +33,14 @@ PREVIEW_MIMETYPES = {
     "tga": "image/x-tga",
 }
 
+VIDEO_EXTS = ("mp4", "webm", "mkv", "mov")
+VIDEO_MIMETYPES = {
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "mkv": "video/x-matroska",
+    "mov": "video/quicktime",
+}
+
 
 def is_valid_id(wid: Any) -> bool:
     return isinstance(wid, str) and _ID_RE.fullmatch(wid) is not None
@@ -133,6 +141,7 @@ class ProjectMeta:
     title: str | None = None  # None 表示缺失
     type: str | None = None  # 已转小写
     content_rating: str | None = None  # 原样
+    file: str | None = None  # project.json 的相对媒体路径
 
 
 def read_project(folder: Path) -> ProjectMeta:
@@ -152,10 +161,12 @@ def read_project(folder: Path) -> ProjectMeta:
     title = data.get("title")
     wtype = data.get("type")
     rating = data.get("contentrating")
+    media = data.get("file")
     return ProjectMeta(
         title=title if isinstance(title, str) else None,
         type=wtype.lower() if isinstance(wtype, str) else None,
         content_rating=rating if isinstance(rating, str) else None,
+        file=media if isinstance(media, str) and media else None,
     )
 
 
@@ -226,6 +237,41 @@ def find_preview(folder: Path) -> Path | None:
     if not candidates:
         return None
     return Path(min(candidates)[4])
+
+
+def _safe_under(folder: Path, rel: str) -> Path | None:
+    """把相对路径解析到 folder 下;穿越或不存在则 None。"""
+    try:
+        root = folder.resolve()
+        target = (folder / rel).resolve()
+        target.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    return target
+
+
+def find_video(folder: Path, meta: ProjectMeta | None = None) -> Path | None:
+    """定位壁纸目录内的视频文件。优先 project.json 的 file,否则顶层按扩展名扫。"""
+    folder = Path(folder)
+    if meta is None:
+        meta = read_project(folder)
+    if meta.file:
+        target = _safe_under(folder, meta.file)
+        if target is not None and target.is_file() and _ext(target.name) in VIDEO_EXTS:
+            return target
+    try:
+        top = [e for e in os.scandir(folder) if e.is_file(follow_symlinks=False)]
+    except OSError:
+        return None
+    best: tuple[int, str, str] | None = None
+    for entry in top:
+        ext = _ext(entry.name)
+        if ext not in VIDEO_EXTS:
+            continue
+        key = (VIDEO_EXTS.index(ext), entry.name.lower(), entry.name)
+        if best is None or key < best:
+            best = key
+    return folder / best[2] if best is not None else None
 
 
 def _stamp(path: str, with_size: bool = False):

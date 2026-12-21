@@ -85,6 +85,17 @@ def create_app(
         except OSError:
             return _fail("Preview not available", 404)
 
+    @app.get("/api/wallpapers/<wid>/media")
+    def wallpaper_media(wid: str):
+        file = service.media_file(wid)
+        if file is None:
+            return _fail("Media not available", 404)
+        mimetype = wallpapers.VIDEO_MIMETYPES.get(file.suffix[1:].lower(), "application/octet-stream")
+        try:
+            return send_file(file, mimetype=mimetype, conditional=True)
+        except OSError:
+            return _fail("Media not available", 404)
+
     # 用 path 转换器接住含分隔符的“ID”,让它们统一走校验并以失败形式返回
     @app.delete("/api/wallpapers/<path:wid>")
     def remove_wallpaper(wid: str):
