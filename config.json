@@ -11,8 +11,8 @@
   },
   "theme": "light",
   "repkg": {
-    "copy_project": true,
-    "overwrite": false,
+    "copy_project": false,
+    "overwrite": true,
     "no_tex_convert": false,
     "only_exts": "",
     "ignore_exts": ""
