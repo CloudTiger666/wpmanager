@@ -567,6 +567,24 @@
     });
   }
 
+  /* ---------------------------------------------------------------- 主题 */
+  function currentTheme() { return document.documentElement.dataset.theme === "dark" ? "dark" : "light"; }
+
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    var label = theme === "dark" ? "切换到明亮模式" : "切换到暗色模式";
+    $("#btn-theme").setAttribute("aria-label", label);
+    $("#btn-theme").title = label;
+  }
+
+  function toggleTheme() {
+    var next = currentTheme() === "dark" ? "light" : "dark";
+    applyTheme(next);
+    api("/api/config", jsonRequest("POST", { theme: next })).then(function (res) {
+      if (!res.success) notify("保存主题设置失败: " + (res.error || ""), "error");
+    });
+  }
+
   /* ---------------------------------------------------------------- 路径查找/选择 */
   function detectLibrary() {
     var btn = $("#btn-detect-library");
@@ -641,6 +659,8 @@
       t.addEventListener("click", function () { switchTab(t.dataset.tab); });
     });
     $("#btn-refresh").addEventListener("click", function () { Promise.all([loadUsers(), refreshAll()]); });
+    applyTheme(currentTheme());
+    $("#btn-theme").addEventListener("click", toggleTheme);
     $("#btn-config").addEventListener("click", openConfig);
     $("#preview-toggle").addEventListener("change", onPreviewToggle);
     $("#btn-config-save").addEventListener("click", submitConfig);

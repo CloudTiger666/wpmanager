@@ -53,7 +53,7 @@ def create_app(config: dict[str, Any] | None = None, data_dir: str | Path | None
     # ------------------------------------------------------------ 页面
     @app.get("/")
     def home():
-        return render_template("index.html")
+        return render_template("index.html", theme=store.snapshot()["theme"])
 
     # ------------------------------------------------------------ 壁纸
     @app.get("/api/wallpapers")

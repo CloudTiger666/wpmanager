@@ -321,6 +321,7 @@
 | `workshop_file` | 可选，覆盖已安装清单路径。网页弹窗不编辑它 |
 | `content_path` | 可选，覆盖内容目录。网页弹窗不编辑它 |
 | `preview` | 对象。目前使用 `show`（布尔，默认 `true`）：预览图开关，仅在调试模式下能在页面关闭。其余键原样存取 |
+| `theme` | 字符串，`light` 或 `dark`，默认 `light`：界面主题（本实现新增，见 6.1） |
 
 - 配置文件示例（README）：
   - `steam_library_path` 为 `F:\SteamLibrary\steamapps\workshop\content\431960`。
@@ -331,11 +332,11 @@
 **`GET /api/config`**
 
 - 返回 `data` 对象，包含上表**全部六个键**。
-- 未设置的键输出默认值：字符串键输出 `""`，`preview` 输出 `{}`，`server` 输出当前生效的 host、port、debug。
+- 未设置的键输出默认值：字符串键输出 `""`，`preview` 输出 `{}`，`theme` 输出 `light`，`server` 输出当前生效的 host、port、debug。
 
 **`POST /api/config`**（正文 JSON）
 
-- 只持久化白名单键：`steam_library_path`、`steam_userdata_path`、`workshop_file`、`content_path`、`server`、`preview`。其他键（如 `evil`）**静默忽略**，不写入文件，也不出现在 GET 结果里。**[观察]**
+- 只持久化白名单键：`steam_library_path`、`steam_userdata_path`、`workshop_file`、`content_path`、`server`、`preview`、`theme`。`theme` 不是 `light`/`dark` 时返回 400。其他键（如 `evil`）**静默忽略**，不写入文件，也不出现在 GET 结果里。**[观察]**
 - 成功：HTTP 200，`{"success": true, "message": "配置保存成功"}`。
 - 请求正文为空对象或空：HTTP 400，`{"success": false, "error": "请求数据为空"}`。
 - 写入前把**当前**配置文件备份为同目录的 `config.json.bak`，然后写新文件。**[观察，开发与打包均如此]**
@@ -501,6 +502,9 @@
   - 第一次加载时列表显示「加载中…」，失败时显示「加载失败,请点击刷新重试」。
   - 较早发出的列表请求即使后返回，也会被丢弃，不覆盖较新的结果。
   - 网络错误显示「网络错误,无法连接服务」，不静默失败。
+- **明亮/暗色主题**：顶部栏有主题切换按钮（明亮模式显示月亮图标，暗色模式显示太阳图标），点击即时切换并写入 `theme`。
+  - 页面渲染时就按 `theme` 设置 `<html data-theme>`，刷新后不会闪一下另一种主题。默认 `light`。
+  - 保存失败时提示错误，当前页面保持已切换的主题。
 
 ## 7. 给新实现的汇总要求
 

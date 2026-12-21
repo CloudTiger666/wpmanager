@@ -14,12 +14,26 @@ def make_client(tmp_path, file_config=None):
     return app.test_client(), data
 
 
-def test_get_config_returns_all_six_keys_with_defaults(tmp_path):
+def test_get_config_returns_all_keys_with_defaults(tmp_path):
     client, _ = make_client(tmp_path)
     data = client.get("/api/config").get_json()["data"]
     assert data == {
         "steam_library_path": "", "steam_userdata_path": "", "workshop_file": "", "content_path": "",
-        "server": {"host": "127.0.0.1", "port": 6789, "debug": True}, "preview": {}}
+        "server": {"host": "127.0.0.1", "port": 6789, "debug": True}, "preview": {}, "theme": "light"}
+
+
+def test_theme_defaults_to_light_and_is_persisted_and_rendered(tmp_path):
+    client, data = make_client(tmp_path)
+    assert 'data-theme="light"' in client.get("/").get_data(as_text=True)
+    assert client.post("/api/config", json={"theme": "dark"}).status_code == 200
+    assert json.loads((data / "config.json").read_text(encoding="utf-8"))["theme"] == "dark"
+    assert client.get("/api/config").get_json()["data"]["theme"] == "dark"
+    assert 'data-theme="dark"' in client.get("/").get_data(as_text=True)
+
+
+def test_unknown_theme_in_file_falls_back_to_light(tmp_path):
+    client, _ = make_client(tmp_path, {"theme": "purple"})
+    assert client.get("/api/config").get_json()["data"]["theme"] == "light"
 
 
 def test_get_config_reads_existing_file(tmp_path):
@@ -72,7 +86,8 @@ def test_server_host_is_accepted_as_is(tmp_path):
 
 def test_invalid_config_values_are_rejected_with_400(tmp_path):
     client, data = make_client(tmp_path)
-    for body in ({"steam_library_path": 5}, {"server": "x"}, {"server": {"port": "abc"}}, {"preview": []}):
+    for body in ({"steam_library_path": 5}, {"server": "x"}, {"server": {"port": "abc"}}, {"preview": []},
+                 {"theme": "purple"}, {"theme": 1}):
         assert client.post("/api/config", json=body).status_code == 400
     assert not (data / "config.json").exists()
 

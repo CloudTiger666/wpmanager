@@ -60,6 +60,7 @@ C:\Program Files (x86)\Steam\steamapps\workshop\content\431960
 | `workshop_file` | 可选，覆盖“已安装清单” `appworkshop_431960.acf` 的路径 |
 | `content_path` | 可选，覆盖内容目录 |
 | `preview` | `{ "show": true }`，预览图开关。只在调试模式下能在页面里关闭；默认显示 |
+| `theme` | 界面主题，`"light"`（明亮，默认）或 `"dark"`（暗色）。页面右上角的按钮可切换并自动保存 |
 
 - 从源码运行时，配置和搜索历史放在项目根目录。
 - 打包后的 exe 把它们放在 `%APPDATA%\wpmanager\`，不写在 exe 旁边。

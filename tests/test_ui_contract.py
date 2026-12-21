@@ -76,5 +76,5 @@ def test_filter_dropdowns(page):
 
 
 def test_header_buttons_and_tabs(page):
-    for el in ("btn-config", "btn-refresh", "badge-subscribed", "badge-unsubscribed", "search-input", "btn-search", "history-menu"):
+    for el in ("btn-theme", "btn-config", "btn-refresh", "badge-subscribed", "badge-unsubscribed", "search-input", "btn-search", "history-menu"):
         assert el in page.elements

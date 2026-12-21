@@ -17,9 +17,12 @@ CONFIG_KEYS = (
     "content_path",
     "server",
     "preview",
+    "theme",
 )
 STRING_KEYS = ("steam_library_path", "steam_userdata_path", "workshop_file", "content_path")
 DEFAULT_SERVER = {"host": "127.0.0.1", "port": 6789, "debug": True}
+THEMES = ("light", "dark")
+DEFAULT_THEME = "light"
 
 
 class ConfigError(ValueError):
@@ -78,6 +81,10 @@ def _validate(payload: dict[str, Any]) -> dict[str, Any]:
             clean[key] = value
         elif key == "server":
             clean[key] = _normalize_server(value)
+        elif key == "theme":
+            if value not in THEMES:
+                raise ConfigError("theme 只能是 light 或 dark")
+            clean[key] = value
         else:  # preview
             if not isinstance(value, dict):
                 raise ConfigError("preview 必须是对象")
@@ -107,7 +114,7 @@ class ConfigStore:
 
     # ---- 读取 ----
     def snapshot(self) -> dict[str, Any]:
-        """返回包含全部六个键的配置(未设置的键给默认值)。"""
+        """返回包含全部白名单键的配置(未设置的键给默认值)。"""
         with self._lock:
             data = copy.deepcopy(self._runtime)
         out: dict[str, Any] = {}
@@ -120,6 +127,8 @@ class ConfigStore:
         out["server"] = server
         preview = data.get("preview")
         out["preview"] = preview if isinstance(preview, dict) else {}
+        theme = data.get("theme")
+        out["theme"] = theme if theme in THEMES else DEFAULT_THEME
         return out
 
     def get_str(self, key: str) -> str:

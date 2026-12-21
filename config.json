@@ -8,5 +8,6 @@
   },
   "preview": {
     "show": false
-  }
+  },
+  "theme": "light"
 }
