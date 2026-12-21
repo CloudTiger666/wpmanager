@@ -103,6 +103,7 @@
     if (state.search) p.set("search", state.search);
     if ($("#type-select").value) p.set("wallpaper_type", $("#type-select").value);
     if ($("#rating-select").value) p.set("content_rating", $("#rating-select").value);
+    if ($("#favorite-select").value) p.set("favorite", $("#favorite-select").value);
     p.set("subscribed_page", state.pages.subscribed);
     p.set("unsubscribed_page", state.pages.unsubscribed);
     p.set("page_size", state.pageSize);
@@ -212,7 +213,7 @@
   }
 
   function filtersActive() {
-    return !!(state.search || $("#type-select").value || $("#rating-select").value);
+    return !!(state.search || $("#type-select").value || $("#rating-select").value || $("#favorite-select").value);
   }
 
   function clearFilters() {
@@ -220,6 +221,7 @@
     $("#search-input").value = "";
     $("#type-select").value = "";
     $("#rating-select").value = "";
+    $("#favorite-select").value = "";
     resetPages();
     refreshAll();
   }
@@ -462,6 +464,9 @@
       }
       $("#detail-title").textContent = w.title;
       row("ID", w.id);
+      if (w.workshop_url) {
+        row("工坊页面", h("a", { href: w.workshop_url, title: w.workshop_url, text: "在 Steam 中打开" }));
+      }
       row("大小", w.size_formatted);
       row("类型", w.type_label);
       row("年龄分级", w.content_rating_label);
@@ -950,7 +955,7 @@
     document.addEventListener("click", function (e) {
       if (!e.target.closest(".search-box")) $("#history-menu").hidden = true;
     });
-    ["#user-select", "#type-select", "#rating-select"].forEach(function (sel) {
+    ["#user-select", "#type-select", "#rating-select", "#favorite-select"].forEach(function (sel) {
       $(sel).addEventListener("change", function () {
         if (sel === "#user-select") state.selected.clear();
         resetPages();

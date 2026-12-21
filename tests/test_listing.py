@@ -218,6 +218,58 @@ def test_workshop_cache_rating_overrides_project_json_and_falls_back(env):
     assert item(env, "100")["content_rating"] == "Questionable"  # 文件更新后重新读取
 
 
+def test_workshop_cache_title_url_favorite_and_size(env):
+    from urllib.parse import quote
+
+    make_wallpaper(env.content, "100", {"title": "文件标题", "type": "video", "contentrating": "Everyone"}, {"a.bin": 3000})
+    make_wallpaper(env.content, "101", {"title": "只有文件", "type": "video"}, {"a.bin": 100})
+    make_wallpaper(env.content, "102", {"title": "未收藏", "type": "scene"}, {"a.bin": 50})
+    _write_workshop_cache(env, [
+        {
+            "workshopid": "100",
+            "title": "工坊标题",
+            "tags": "Mature",
+            "favorite": True,
+            "filesize": 50,
+            "workshopurl": "steam://url/CommunityFilePage/100",
+        },
+        {
+            "workshopid": "102",
+            "title": "另一个",
+            "tags": "Everyone",
+            "favorite": False,
+            "filesize": 999999,
+            "workshopurl": "javascript:alert(1)",
+        },
+    ])
+    env.start()
+
+    loved = item(env, "100")
+    assert loved["title"] == "工坊标题"
+    assert loved["id"] == "100"
+    assert loved["favorite"] is True
+    assert loved["workshop_url"] == "steam://url/CommunityFilePage/100"
+    assert loved["size"] == 50
+    assert loved["content_rating"] == "Mature"
+
+    plain = item(env, "101")
+    project_bytes = (env.content / "101" / "project.json").stat().st_size
+    assert (plain["title"], plain["id"], plain["favorite"]) == ("只有文件", "101", False)
+    assert plain["workshop_url"] == "steam://url/CommunityFilePage/101"
+    assert plain["size"] == 100 + project_bytes  # 没有 filesize，按目录计算
+
+    hidden = item(env, "102")
+    assert hidden["favorite"] is False
+    assert hidden["size"] == 999999
+    assert hidden["workshop_url"] == "steam://url/CommunityFilePage/102"  # 非法链接按 ID 重拼
+
+    assert all_ids(env, "&favorite=1") == ["100"]
+    assert all_ids(env, "&search=" + quote("工坊")) == ["100"]
+    assert all_ids(env, "&search=" + quote("文件标题")) == []
+    assert env.ids("", "unsubscribed") == ["102", "101", "100"]  # 按对外大小，不按目录字节
+    assert env.data("/api/stats")["total"]["size"] == 50 + plain["size"] + 999999
+
+
 def test_filters_apply_to_each_column_total(populated):
     d = populated.data("/api/wallpapers?wallpaper_type=web")
     assert d["subscribed"]["total"] == 0 and d["unsubscribed"]["total"] == 1

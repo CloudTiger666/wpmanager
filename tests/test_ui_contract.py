@@ -72,6 +72,8 @@ def test_filter_dropdowns(page):
     assert dict(page.options["type-select"][4:5]) == {"none": "未知"}
     assert [t.strip() for _, t in page.options["rating-select"]] == ["全部分级", "大众级", "家长指导级", "成人级(R-18)", "未分级"]
     assert [v for v, _ in page.options["rating-select"]] == ["", "Everyone", "Questionable", "Mature", "none"]
+    assert [t.strip() for _, t in page.options["favorite-select"]] == ["全部", "我的收藏"]
+    assert [v for v, _ in page.options["favorite-select"]] == ["", "1"]
     assert page.options["user-select"][0][0] == "all" and page.options["user-select"][0][1].strip() == "所有用户"
 
 

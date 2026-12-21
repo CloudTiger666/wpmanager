@@ -60,6 +60,7 @@ def rating_label(rating: str | None) -> str:
 
 # 创意工坊标签里的分级。与 project.json 的 contentrating 用同一套三个值。
 _RATING_TAGS = frozenset(RATING_LABELS)
+_STEAM_PAGE = re.compile(r"steam://url/CommunityFilePage/[0-9]+")
 
 
 def rating_in_tags(tags: str) -> str | None:
@@ -72,11 +73,29 @@ def rating_in_tags(tags: str) -> str | None:
     return found
 
 
-def read_workshop_ratings(path: Path) -> dict[str, str]:
-    """读取壁纸引擎 workshopcache.json，返回 {壁纸 ID: 分级标签}。
+def steam_page_url(raw: str | None, wid: str) -> str | None:
+    """优先用缓存里的工坊链接。没有合法链接时，用数字 ID 拼出 Steam 社区页。"""
+    if isinstance(raw, str) and _STEAM_PAGE.fullmatch(raw):
+        return raw
+    if wid.isdigit():
+        return f"steam://url/CommunityFilePage/{wid}"
+    return None
 
-    只收录带 Everyone / Questionable / Mature 标签的条目。文件缺失或损坏时返回空字典，
-    调用方再退回 project.json。
+
+@dataclass(frozen=True)
+class WorkshopEntry:
+    workshop_id: str
+    title: str | None = None
+    content_rating: str | None = None
+    workshop_url: str | None = None
+    favorite: bool = False
+    filesize: int | None = None
+
+
+def read_workshop_entries(path: Path) -> dict[str, WorkshopEntry]:
+    """读取壁纸引擎 workshopcache.json，按 workshopid 索引。
+
+    文件缺失或损坏时返回空字典。调用方再退回 project.json 和目录大小。
     """
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -85,20 +104,28 @@ def read_workshop_ratings(path: Path) -> dict[str, str]:
     items = data.get("wallpapers") if isinstance(data, dict) else None
     if not isinstance(items, list):
         return {}
-    ratings: dict[str, str] = {}
+    entries: dict[str, WorkshopEntry] = {}
     for item in items:
         if not isinstance(item, dict):
             continue
         wid = item.get("workshopid")
-        if isinstance(wid, int):
+        if isinstance(wid, int) and not isinstance(wid, bool):
             wid = str(wid)
-        tags = item.get("tags")
-        if not isinstance(wid, str) or not isinstance(tags, str):
+        if not isinstance(wid, str) or not wid.isdigit():
             continue
-        rating = rating_in_tags(tags)
-        if rating is not None:
-            ratings[wid] = rating
-    return ratings
+        tags = item.get("tags")
+        title = item.get("title")
+        filesize = item.get("filesize")
+        url = item.get("workshopurl")
+        entries[wid] = WorkshopEntry(
+            workshop_id=wid,
+            title=title if isinstance(title, str) and title != "" else None,
+            content_rating=rating_in_tags(tags) if isinstance(tags, str) else None,
+            workshop_url=url if isinstance(url, str) and _STEAM_PAGE.fullmatch(url) else None,
+            favorite=item.get("favorite") is True,
+            filesize=filesize if isinstance(filesize, int) and not isinstance(filesize, bool) and filesize >= 0 else None,
+        )
+    return entries
 
 
 @dataclass

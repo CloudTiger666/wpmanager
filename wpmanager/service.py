@@ -63,7 +63,7 @@ class WallpaperService:
         self.config = config
         self.cache = cache or steam.SubscriptionCache()
         self.disk_cache = wallpapers.DiskCache()
-        self._rating_cache: tuple | None = None
+        self._workshop_cache: tuple | None = None
 
     # ------------------------------------------------------------ 路径
     def content_dir(self) -> Path | None:
@@ -103,8 +103,8 @@ class WallpaperService:
     def disk(self) -> WallpaperDisk:
         return WallpaperDisk(self.content_dir())
 
-    def _workshop_ratings(self) -> dict[str, str]:
-        """创意工坊当前分级。缓存文件按 mtime 与大小失效；没有文件时退回空表。"""
+    def _workshop(self) -> dict[str, wallpapers.WorkshopEntry]:
+        """创意工坊缓存。文件按 mtime 与大小失效；没有文件时退回空表。"""
         content = self.content_dir()
         if content is None:
             return {}
@@ -115,17 +115,56 @@ class WallpaperService:
         except OSError:
             return {}
         key = (os.fspath(path), info.st_mtime_ns, info.st_size)
-        hit = self._rating_cache
+        hit = self._workshop_cache
         if hit is not None and hit[0] == key:
             return hit[1]
-        ratings = wallpapers.read_workshop_ratings(path)
-        self._rating_cache = (key, ratings)
-        return ratings
+        entries = wallpapers.read_workshop_entries(path)
+        self._workshop_cache = (key, entries)
+        return entries
+
+    def _entry(self, wid: str) -> wallpapers.WorkshopEntry | None:
+        return self._workshop().get(wid)
 
     def _content_rating(self, wid: str, meta: wallpapers.ProjectMeta) -> str | None:
         """工坊缓存里的分级优先；没有这条缓存时用 project.json。"""
-        cached = self._workshop_ratings().get(wid)
-        return cached if cached is not None else meta.content_rating
+        entry = self._entry(wid)
+        if entry is not None and entry.content_rating is not None:
+            return entry.content_rating
+        return meta.content_rating
+
+    def _title(self, wid: str, meta: wallpapers.ProjectMeta) -> str:
+        """工坊缓存标题优先。缓存没有标题时用 project.json，再没有则用 ID。"""
+        entry = self._entry(wid)
+        if entry is not None and entry.title:
+            return entry.title
+        if meta.title is not None:
+            return meta.title
+        return f"ID: {self._public_id(wid)}"
+
+    def _public_id(self, wid: str) -> str:
+        """缓存里的 workshopid 优先。没有这条缓存时用目录名。"""
+        entry = self._entry(wid)
+        return entry.workshop_id if entry is not None else wid
+
+    def _bytes(self, wid: str, folder: Path) -> int:
+        """缓存里有 filesize 就用它，没有再按目录里的真实文件计算。"""
+        entry = self._entry(wid)
+        if entry is not None and entry.filesize is not None:
+            return entry.filesize
+        return self.disk_cache.size(folder)
+
+    def _sizes(self, folders: dict[str, Path]) -> dict[str, int]:
+        sizes: dict[str, int] = {}
+        missing: dict[str, Path] = {}
+        for wid, folder in folders.items():
+            entry = self._entry(wid)
+            if entry is not None and entry.filesize is not None:
+                sizes[wid] = entry.filesize
+            else:
+                missing[wid] = folder
+        if missing:
+            sizes.update(self._map(self.disk_cache.size, missing))
+        return sizes
 
     # ------------------------------------------------------------ 订阅视图
     @staticmethod
@@ -163,17 +202,21 @@ class WallpaperService:
         size: int | None = None,
     ) -> dict[str, Any]:
         meta = meta or self.disk_cache.meta(folder)
-        size = self.disk_cache.size(folder) if size is None else size
+        entry = self._entry(wid)
+        size = self._bytes(wid, folder) if size is None else size
         preview = self.disk_cache.preview(folder)
         by_users, total_users = self._user_counts(wid, users)
         rating = self._content_rating(wid, meta)
+        public_id = self._public_id(wid)
         return {
-            "id": wid,
-            "title": meta.title if meta.title is not None else f"ID: {wid}",
+            "id": public_id,
+            "title": self._title(wid, meta),
             "type": meta.type,
             "type_label": wallpapers.type_label(meta.type),
             "content_rating": rating,
             "content_rating_label": wallpapers.rating_label(rating),
+            "favorite": bool(entry and entry.favorite),
+            "workshop_url": wallpapers.steam_page_url(entry.workshop_url if entry else None, public_id),
             "size": size,
             "size_formatted": wallpapers.format_size(size),
             "path": os.path.abspath(folder),
@@ -196,6 +239,7 @@ class WallpaperService:
         search = (args.get("search") or "").strip().lower()
         wtype = args.get("wallpaper_type") or ""
         rating = args.get("content_rating") or ""
+        only_favorite = args.get("favorite") == "1"
         page_size = normalize_page_size(args.get("page_size"))
         legacy_page = args.get("page")
         sub_page = normalize_page(args.get("subscribed_page", legacy_page))
@@ -207,30 +251,31 @@ class WallpaperService:
         subscribed_ids, unsubscribed_ids = self.split_by_view(ids, users, user)
 
         folders = {wid: disk.content_dir / wid for wid in subscribed_ids | unsubscribed_ids}
-        sizes = self._map(self.disk_cache.size, folders)
-        filtering = bool(search or wtype or rating)
-        metas = self._map(self.disk_cache.meta, folders) if filtering else {}
+        sizes = self._sizes(folders)
+        need_meta = bool(search or wtype or rating)
+        metas = self._map(self.disk_cache.meta, folders) if need_meta else {}
 
         def passes_filters(wid: str) -> bool:
-            if not filtering:
-                return True
-            meta = metas[wid]
-            if search:
-                title = meta.title if meta.title is not None else f"ID: {wid}"
-                if search not in title.lower():
+            if need_meta:
+                meta = metas[wid]
+                if search and search not in self._title(wid, meta).lower():
                     return False
-            if wtype:
-                if wtype == "none":
-                    if meta.type is not None:
+                if wtype:
+                    if wtype == "none":
+                        if meta.type is not None:
+                            return False
+                    elif meta.type != wtype:
                         return False
-                elif meta.type != wtype:
-                    return False
-            if rating:
-                current = self._content_rating(wid, meta)
-                if rating == "none":
-                    if current is not None:
+                if rating:
+                    current = self._content_rating(wid, meta)
+                    if rating == "none":
+                        if current is not None:
+                            return False
+                    elif current != rating:
                         return False
-                elif current != rating:
+            if only_favorite:
+                entry = self._entry(wid)
+                if entry is None or not entry.favorite:
                     return False
             return True
 
@@ -268,7 +313,7 @@ class WallpaperService:
         disk = self.disk()
         ids = disk.list_ids()
         subscribed_ids, unsubscribed_ids = self.split_by_view(ids, self._users(), user or "all")
-        sizes = self._map(self.disk_cache.size, {w: disk.content_dir / w for w in subscribed_ids | unsubscribed_ids})
+        sizes = self._sizes({w: disk.content_dir / w for w in subscribed_ids | unsubscribed_ids})
 
         def bucket(id_set: set[str]) -> dict[str, Any]:
             size = sum(sizes[w] for w in id_set)
