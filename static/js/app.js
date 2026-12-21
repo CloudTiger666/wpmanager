@@ -734,7 +734,7 @@
   function openExtractOutput() {
     if (!state.job) return;
     api("/api/extract/" + state.job.id + "/open-output", { method: "POST" }).then(function (res) {
-      notify(res.message || (res.success ? "已打开" : "打开失败"), res.success ? "success" : "error");
+      notify(res.success ? "已打开输出目录" : "打开输出目录失败", res.success ? "success" : "error");
     });
   }
 
