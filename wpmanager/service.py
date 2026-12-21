@@ -132,6 +132,13 @@ class WallpaperService:
             return entry.content_rating
         return meta.content_rating
 
+    def _type(self, wid: str, meta: wallpapers.ProjectMeta) -> str | None:
+        """工坊缓存里的 type 优先；没有这条缓存或字段缺失时用 project.json。"""
+        entry = self._entry(wid)
+        if entry is not None and entry.type is not None:
+            return entry.type
+        return meta.type
+
     def _title(self, wid: str, meta: wallpapers.ProjectMeta) -> str:
         """工坊缓存标题优先。缓存没有标题时用 project.json，再没有则用 ID。"""
         entry = self._entry(wid)
@@ -207,12 +214,13 @@ class WallpaperService:
         preview = self.disk_cache.preview(folder)
         by_users, total_users = self._user_counts(wid, users)
         rating = self._content_rating(wid, meta)
+        wtype = self._type(wid, meta)
         public_id = self._public_id(wid)
         return {
             "id": public_id,
             "title": self._title(wid, meta),
-            "type": meta.type,
-            "type_label": wallpapers.type_label(meta.type),
+            "type": wtype,
+            "type_label": wallpapers.type_label(wtype),
             "content_rating": rating,
             "content_rating_label": wallpapers.rating_label(rating),
             "favorite": bool(entry and entry.favorite),
@@ -261,10 +269,11 @@ class WallpaperService:
                 if search and search not in self._title(wid, meta).lower():
                     return False
                 if wtype:
+                    current_type = self._type(wid, meta)
                     if wtype == "none":
-                        if meta.type is not None:
+                        if current_type is not None:
                             return False
-                    elif meta.type != wtype:
+                    elif current_type != wtype:
                         return False
                 if rating:
                     current = self._content_rating(wid, meta)
@@ -392,7 +401,7 @@ class WallpaperService:
             if folder is None:
                 raise repkg.RepkgError(f"壁纸 {wid} 不存在")
             meta = self.disk_cache.meta(folder)
-            if meta.type != "scene":
+            if self._type(wid, meta) != "scene":
                 raise repkg.RepkgError(f"壁纸 {wid} 不是场景类型,只有场景壁纸可以解包")
             pkg = folder / repkg.PKG_NAME
             items.append(repkg.ExtractItem(

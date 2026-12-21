@@ -44,7 +44,7 @@
 | 字段 | 取值与输出 |
 |---|---|
 | `title` | 字符串。**缺失**时输出为 `ID: <目录名>`。空字符串 `""` 与纯空白字符串原样保留，不回退。若 `workshopcache.json` 里该壁纸有非空 `title`，用缓存标题，不再用 `project.json` |
-| `type` | 输出时转成小写。缺失或不可解析时输出 `null`。标签映射：`scene`→场景，`video`→视频，`web`→网页，其他任何值（含 `application`）和 `null`→未知。原始小写值仍在 `type` 字段里保留 |
+| `type` | 输出时转成小写。缺失或不可解析时输出 `null`。标签映射：`scene`→场景，`video`→视频，`web`→网页，其他任何值（含 `application`）和 `null`→未知。原始小写值仍在 `type` 字段里保留。若 `workshopcache.json` 里该壁纸有字符串 `type`，用缓存类型（转小写）覆盖 `project.json`；缓存文件不存在、损坏、没有该条目，或该字段缺失/类型不对时，仍用 `project.json` |
 | `contentrating` | 输出字段名为 `content_rating`，**区分大小写，不做规范化**。缺失时输出 `null`。标签映射：`Everyone`→大众级，`Questionable`→家长指导级，`Mature`→成人级(R-18)，其他任何值（含小写的 `mature`、`Weird`）和 `null`→未分级。若内容目录同库的 `steamapps/common/wallpaper_engine/bin/workshopcache.json` 里该壁纸的标签含有 `Everyone`、`Questionable` 或 `Mature`，用这个标签覆盖 `project.json`（多个时取最后一个）。缓存文件不存在、损坏、没有该条目，或标签里没有这三档分级时，仍用 `project.json` |
 | 大小 | 缓存条目有非负整数 `filesize` 时用它。没有这条缓存，或该字段缺失、类型不对时，用目录内**所有文件**（含 `project.json`、子目录中的文件）的字节数之和 |
 | 大小文本 | 以 1024 为进制。单位依次为 `B`、`KB`、`MB`，更大的单位应自然延续。保留 1 位小数，例如 `0.0 B`、`500.0 KB`、`1004.1 KB`、`2.9 MB`。`GB` 以上 **[未验证]** |

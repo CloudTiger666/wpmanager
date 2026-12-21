@@ -187,6 +187,33 @@ def _write_workshop_cache(env, wallpapers=None, raw=None):
     return path
 
 
+def test_workshop_cache_type_overrides_project_json_and_falls_back(env):
+    make_wallpaper(env.content, "200", {"title": "preset", "contentrating": "Mature"})  # project 无 type
+    make_wallpaper(env.content, "201", {"title": "keep", "type": "video", "contentrating": "Everyone"})
+    make_wallpaper(env.content, "202", {"title": "override", "type": "video", "contentrating": "Everyone"})
+    make_wallpaper(env.content, "203", {"title": "no cache type", "type": "scene"})
+    _write_workshop_cache(env, [
+        {"workshopid": "200", "type": "Web", "tags": "Mature"},
+        {"workshopid": "202", "type": "Scene", "tags": "Everyone"},
+        {"workshopid": "203", "tags": "Everyone"},  # 有条目但无 type
+        {"workshopid": "204", "type": "Video"},  # 不在磁盘上
+    ])
+    env.start()
+
+    assert (item(env, "200")["type"], item(env, "200")["type_label"]) == ("web", "网页")
+    assert item(env, "201")["type"] == "video"  # 缓存里没有这条
+    assert (item(env, "202")["type"], item(env, "202")["type_label"]) == ("scene", "场景")
+    assert item(env, "203")["type"] == "scene"
+    assert all_ids(env, "&wallpaper_type=web") == ["200"]
+    assert set(all_ids(env, "&wallpaper_type=scene")) == {"202", "203"}
+    assert all_ids(env, "&wallpaper_type=none") == []
+
+    cache = env.steam / "steamapps" / "common" / "wallpaper_engine" / "bin" / "workshopcache.json"
+    cache.write_text("{ not json", encoding="utf-8")
+    assert item(env, "200")["type"] is None  # 损坏的缓存退回 project.json
+    assert item(env, "202")["type"] == "video"
+
+
 def test_workshop_cache_rating_overrides_project_json_and_falls_back(env):
     make_wallpaper(env.content, "100", {"title": "raised", "type": "video", "contentrating": "Everyone"})
     make_wallpaper(env.content, "101", {"title": "untouched", "type": "video", "contentrating": "Everyone"})

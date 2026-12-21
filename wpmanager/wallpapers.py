@@ -94,6 +94,7 @@ def steam_page_url(raw: str | None, wid: str) -> str | None:
 class WorkshopEntry:
     workshop_id: str
     title: str | None = None
+    type: str | None = None  # 已转小写
     content_rating: str | None = None
     workshop_url: str | None = None
     favorite: bool = False
@@ -123,11 +124,13 @@ def read_workshop_entries(path: Path) -> dict[str, WorkshopEntry]:
             continue
         tags = item.get("tags")
         title = item.get("title")
+        wtype = item.get("type")
         filesize = item.get("filesize")
         url = item.get("workshopurl")
         entries[wid] = WorkshopEntry(
             workshop_id=wid,
             title=title if isinstance(title, str) and title != "" else None,
+            type=wtype.lower() if isinstance(wtype, str) else None,
             content_rating=rating_in_tags(tags) if isinstance(tags, str) else None,
             workshop_url=url if isinstance(url, str) and _STEAM_PAGE.fullmatch(url) else None,
             favorite=item.get("favorite") is True,
