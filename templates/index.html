@@ -7,48 +7,84 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
+<a class="skip-link" href="#tabs">跳到壁纸列表</a>
 <div id="load-bar" class="load-bar" hidden></div>
 <header class="topbar">
-  <h1>壁纸管理器</h1>
+  <div class="brand">
+    <span class="brand-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>
+    </span>
+    <h1>壁纸管理器</h1>
+  </div>
   <div class="topbar-actions">
     <label class="check" id="preview-toggle-wrap" title="调试模式:关闭后不显示壁纸预览图" hidden><input id="preview-toggle" type="checkbox" checked> 显示预览图</label>
-    <button id="btn-config" class="btn">配置</button>
-    <button id="btn-refresh" class="btn">刷新</button>
+    <button id="btn-config" class="btn">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>配置
+    </button>
+    <button id="btn-refresh" class="btn">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>刷新
+    </button>
   </div>
 </header>
 
 <main class="container">
   <div id="path-hint" class="hint" hidden></div>
 
-  <section class="stats" id="stats">
-    <div class="stat"><span class="stat-label">总占用</span><span class="stat-value" id="st-total-size">-</span></div>
-    <div class="stat"><span class="stat-label">已订阅占用</span><span class="stat-value" id="st-sub-size">-</span></div>
-    <div class="stat"><span class="stat-label">未订阅占用</span><span class="stat-value" id="st-unsub-size">-</span></div>
-    <div class="stat"><span class="stat-label">可释放</span><span class="stat-value accent" id="st-free-size">-</span></div>
-    <div class="stat"><span class="stat-label">总数量</span><span class="stat-value" id="st-total-count">-</span></div>
-    <div class="stat"><span class="stat-label">已订阅数量</span><span class="stat-value" id="st-sub-count">-</span></div>
-    <div class="stat"><span class="stat-label">未订阅数量</span><span class="stat-value" id="st-unsub-count">-</span></div>
-    <div class="ratio" title="已订阅 / 未订阅 占比">
-      <div class="ratio-sub" id="ratio-sub"></div><div class="ratio-unsub" id="ratio-unsub"></div>
+  <section class="stats" id="stats" aria-labelledby="stats-title">
+    <h2 class="sr-only" id="stats-title">存储统计</h2>
+    <div class="stat">
+      <span class="stat-label">总占用</span>
+      <span class="stat-value" id="st-total-size">-</span>
+      <span class="stat-sub">总数量 <b id="st-total-count">-</b></span>
+    </div>
+    <div class="stat">
+      <span class="stat-label"><i class="dot sub"></i>已订阅占用</span>
+      <span class="stat-value" id="st-sub-size">-</span>
+      <span class="stat-sub">已订阅数量 <b id="st-sub-count">-</b></span>
+    </div>
+    <div class="stat">
+      <span class="stat-label"><i class="dot unsub"></i>未订阅占用</span>
+      <span class="stat-value" id="st-unsub-size">-</span>
+      <span class="stat-sub">未订阅数量 <b id="st-unsub-count">-</b></span>
+    </div>
+    <div class="stat stat-free">
+      <span class="stat-label">可释放</span>
+      <span class="stat-value accent" id="st-free-size">-</span>
+      <span class="stat-sub">删除未订阅壁纸可腾出的空间</span>
+    </div>
+    <div class="ratio-wrap">
+      <div class="ratio" title="已订阅 / 未订阅 占比">
+        <div class="ratio-sub" id="ratio-sub"></div><div class="ratio-unsub" id="ratio-unsub"></div>
+      </div>
+      <div class="ratio-legend">
+        <span><i class="dot sub"></i>已订阅 <b id="ratio-sub-pct">-</b></span>
+        <span><i class="dot unsub"></i>未订阅 <b id="ratio-unsub-pct">-</b></span>
+      </div>
     </div>
   </section>
 
-  <section class="filters">
+  <section class="filters" aria-labelledby="filters-title">
+    <h2 class="sr-only" id="filters-title">搜索与筛选</h2>
     <div class="search-box">
-      <input id="search-input" type="search" placeholder="按标题搜索" autocomplete="off">
+      <div class="search-field">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+        <input id="search-input" type="search" placeholder="按标题搜索" aria-label="按标题搜索" autocomplete="off">
+      </div>
       <button id="btn-search" class="btn primary">搜索</button>
-      <button id="btn-history" class="btn" title="搜索历史">历史</button>
+      <button id="btn-history" class="btn" title="搜索历史">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>历史
+      </button>
       <div id="history-menu" class="history-menu" hidden></div>
     </div>
-    <select id="user-select" title="用户"><option value="all">所有用户</option></select>
-    <select id="type-select" title="类型">
+    <select id="user-select" title="用户" aria-label="用户"><option value="all">所有用户</option></select>
+    <select id="type-select" title="类型" aria-label="类型">
       <option value="">全部类型</option>
       <option value="scene">场景</option>
       <option value="video">视频</option>
       <option value="web">网页</option>
       <option value="none">未知</option>
     </select>
-    <select id="rating-select" title="年龄分级">
+    <select id="rating-select" title="年龄分级" aria-label="年龄分级">
       <option value="">全部分级</option>
       <option value="Everyone">大众级</option>
       <option value="Questionable">家长指导级</option>
@@ -57,26 +93,34 @@
     </select>
   </section>
 
-  <nav class="tabs">
-    <button class="tab active" data-tab="subscribed">已订阅 <span class="badge" id="badge-subscribed">0</span></button>
-    <button class="tab" data-tab="unsubscribed">未订阅 <span class="badge" id="badge-unsubscribed">0</span></button>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="壁纸分类" tabindex="-1">
+    <button class="tab active" id="tab-subscribed" data-tab="subscribed" role="tab" aria-selected="true" aria-controls="pane-subscribed">已订阅 <span class="badge" id="badge-subscribed">0</span></button>
+    <button class="tab" id="tab-unsubscribed" data-tab="unsubscribed" role="tab" aria-selected="false" aria-controls="pane-unsubscribed">未订阅 <span class="badge" id="badge-unsubscribed">0</span></button>
   </nav>
 
-  <section class="pane" id="pane-subscribed">
+  <section class="pane" id="pane-subscribed" role="tabpanel" aria-labelledby="tab-subscribed">
     <div class="toolbar">
-      <button class="btn" data-export="subscribed">导出列表</button>
+      <span class="spacer"></span>
+      <button class="btn" data-export="subscribed">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>导出列表
+      </button>
     </div>
     <div class="grid" id="grid-subscribed"></div>
     <div class="pager" id="pager-subscribed"></div>
   </section>
 
-  <section class="pane" id="pane-unsubscribed" hidden>
+  <section class="pane" id="pane-unsubscribed" role="tabpanel" aria-labelledby="tab-unsubscribed" hidden>
     <div class="toolbar">
       <label class="check"><input type="checkbox" id="select-all"> 全选</label>
-      <button class="btn danger" id="btn-delete-selected">删除选中</button>
+      <span class="selected-count" id="selected-count" role="status" hidden></span>
+      <button class="btn danger" id="btn-delete-selected">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>删除选中
+      </button>
       <button class="btn danger" id="btn-delete-all">删除全部</button>
       <span class="spacer"></span>
-      <button class="btn" data-export="unsubscribed">导出列表</button>
+      <button class="btn" data-export="unsubscribed">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>导出列表
+      </button>
     </div>
     <div class="grid" id="grid-unsubscribed"></div>
     <div class="pager" id="pager-unsubscribed"></div>
@@ -85,22 +129,27 @@
 
 <!-- 详情弹窗 -->
 <div class="modal" id="detail-modal" hidden>
-  <div class="modal-box wide">
-    <button class="modal-close" data-close>&times;</button>
+  <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+    <button class="modal-close" data-close aria-label="关闭">&times;</button>
+    <h2 class="detail-title" id="detail-title"></h2>
     <div class="detail-preview" id="detail-preview"></div>
     <dl class="detail-list" id="detail-list"></dl>
     <div class="modal-actions">
-      <button class="btn" id="btn-open-folder">打开所在文件夹</button>
-      <button class="btn danger" id="btn-delete-one">删除</button>
+      <button class="btn" id="btn-open-folder">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>打开所在文件夹
+      </button>
+      <button class="btn danger" id="btn-delete-one">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>删除
+      </button>
     </div>
   </div>
 </div>
 
 <!-- 配置弹窗 -->
 <div class="modal" id="config-modal" hidden>
-  <div class="modal-box">
-    <button class="modal-close" data-close>&times;</button>
-    <h2>配置</h2>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="config-title">
+    <button class="modal-close" data-close aria-label="关闭">&times;</button>
+    <h2 id="config-title">配置</h2>
     <div class="field">内容目录 (…/workshop/content/431960)
       <div class="path-row">
         <input id="cfg-library" type="text" list="cfg-library-candidates">
@@ -126,7 +175,7 @@
   </div>
 </div>
 
-<div id="toasts" class="toasts"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 
 <script src="{{ url_for('static', filename='js/export.js') }}"></script>
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>

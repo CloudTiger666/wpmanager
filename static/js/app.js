@@ -4,6 +4,7 @@
 
   var $ = function (sel) { return document.querySelector(sel); };
   var KINDS = ["subscribed", "unsubscribed"];
+  var RATING_TONES = { Everyone: "ok", Questionable: "warn", Mature: "danger" };
 
   var state = {
     tab: "subscribed",
@@ -39,10 +40,14 @@
     return el;
   }
 
+  /* 错误提示保留到用户手动关闭,其余 3.5 秒后自动消失 */
   function notify(message, kind) {
-    var el = h("div", { class: "toast " + (kind || "info"), text: message });
+    var el = h("div", { class: "toast " + (kind || "info"), role: kind === "error" ? "alert" : null }, [
+      h("span", { text: message }),
+      h("button", { class: "toast-close", "aria-label": "关闭提示", text: "×", onclick: function () { el.remove(); } }),
+    ]);
     $("#toasts").appendChild(el);
-    setTimeout(function () { el.remove(); }, 3500);
+    if (kind !== "error") setTimeout(function () { el.remove(); }, 3500);
   }
 
   function api(url, options) {
@@ -101,13 +106,15 @@
   function loadList() {
     var seq = ++state.listSeq;
     KINDS.forEach(function (kind) {
-      if (state.data[kind]) return;
       var grid = $("#grid-" + kind);
+      grid.setAttribute("aria-busy", "true");
+      if (state.data[kind]) return;
       grid.innerHTML = "";
-      grid.appendChild(h("div", { class: "empty" }, [h("strong", { text: "加载中…" })]));
+      for (var i = 0; i < 10; i++) grid.appendChild(skeletonCard());
     });
     return api("/api/wallpapers?" + listParams().toString()).then(function (res) {
       if (seq !== state.listSeq) return; // 已有更新的请求,丢弃过期结果
+      KINDS.forEach(function (kind) { $("#grid-" + kind).setAttribute("aria-busy", "false"); });
       if (!res.success) {
         notify("加载列表失败: " + (res.error || "未知错误"), "error");
         KINDS.forEach(function (kind) {
@@ -145,8 +152,11 @@
       var subPct = total ? (d.subscribed.size / total) * 100 : 0;
       $("#ratio-sub").style.width = subPct + "%";
       $("#ratio-unsub").style.width = total ? 100 - subPct + "%" : "0%";
+      var unsubPct = total ? 100 - subPct : 0;
       $("#ratio-sub").title = "已订阅 " + subPct.toFixed(1) + "%";
-      $("#ratio-unsub").title = "未订阅 " + (total ? 100 - subPct : 0).toFixed(1) + "%";
+      $("#ratio-unsub").title = "未订阅 " + unsubPct.toFixed(1) + "%";
+      $("#ratio-sub-pct").textContent = subPct.toFixed(1) + "%";
+      $("#ratio-unsub-pct").textContent = unsubPct.toFixed(1) + "%";
     });
   }
 
@@ -188,13 +198,37 @@
   function resetPages() { state.pages.subscribed = 1; state.pages.unsubscribed = 1; }
 
   /* ---------------------------------------------------------------- 渲染 */
+  function skeletonCard() {
+    return h("div", { class: "card skeleton", "aria-hidden": "true" }, [
+      h("div", { class: "thumb" }),
+      h("div", { class: "card-body" }, [h("div", { class: "sk-line" }), h("div", { class: "sk-line short" })]),
+    ]);
+  }
+
+  function filtersActive() {
+    return !!(state.search || $("#type-select").value || $("#rating-select").value);
+  }
+
+  function clearFilters() {
+    state.search = "";
+    $("#search-input").value = "";
+    $("#type-select").value = "";
+    $("#rating-select").value = "";
+    resetPages();
+    refreshAll();
+  }
+
   function renderGrid(kind) {
     var grid = $("#grid-" + kind);
     grid.innerHTML = "";
     var items = state.data[kind].wallpapers;
     if (!items.length) {
       grid.appendChild(
-        h("div", { class: "empty" }, [h("strong", { text: "没有找到壁纸" }), h("span", { text: "当前分类下暂无壁纸数据" })])
+        h("div", { class: "empty" }, [
+          h("strong", { text: "没有找到壁纸" }),
+          h("span", { text: "当前分类下暂无壁纸数据" }),
+          filtersActive() ? h("button", { class: "btn", text: "清除筛选条件", onclick: clearFilters }) : null,
+        ])
       );
       return;
     }
@@ -210,14 +244,14 @@
     } else {
       thumb.appendChild(h("span", { class: "nopreview", text: "无预览" }));
     }
-    var card = h("div", { class: "card", "data-id": item.id }, [
+    var card = h("div", { class: "card", "data-id": item.id, tabindex: 0, role: "button", "aria-label": item.title }, [
       thumb,
       h("div", { class: "card-body" }, [
         h("div", { class: "title", title: item.title, text: item.title }),
         h("div", { class: "meta" }, [
-          h("span", { text: item.size_formatted }),
-          h("span", { text: item.type_label }),
-          h("span", { text: item.content_rating_label }),
+          h("span", { class: "size", text: item.size_formatted }),
+          h("span", { class: "chip", text: item.type_label }),
+          h("span", { class: "chip " + (RATING_TONES[item.content_rating] || ""), text: item.content_rating_label }),
         ]),
       ]),
     ]);
@@ -232,6 +266,9 @@
       card.appendChild(h("label", { class: "card-check-wrap", onclick: function (e) { e.stopPropagation(); } }, [box]));
     }
     card.addEventListener("click", function () { openDetail(item.id); });
+    card.addEventListener("keydown", function (e) {
+      if (e.target === card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openDetail(item.id); }
+    });
     return card;
   }
 
@@ -300,6 +337,9 @@
     var all = pageIds.length > 0 && onPage === pageIds.length && total === onPage;
     box.checked = all;
     box.indeterminate = !all && total > 0;
+    var count = $("#selected-count");
+    count.textContent = "已选 " + total + " 个";
+    count.hidden = total === 0;
   }
 
   /* ---------------------------------------------------------------- 标签页 */
@@ -307,8 +347,43 @@
     state.tab = tab;
     document.querySelectorAll(".tab").forEach(function (t) {
       t.classList.toggle("active", t.dataset.tab === tab);
+      t.setAttribute("aria-selected", String(t.dataset.tab === tab));
     });
     KINDS.forEach(function (k) { $("#pane-" + k).hidden = k !== tab; });
+  }
+
+  /* ---------------------------------------------------------------- 弹窗 */
+  /* 打开时焦点移入并限制在弹窗内,关闭后回到触发它的控件 */
+  var modalOpener = null;
+
+  function focusables(m) {
+    return Array.prototype.filter.call(
+      m.querySelectorAll("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])"),
+      function (el) { return !el.disabled && el.offsetParent !== null; }
+    );
+  }
+
+  function openModal(m) {
+    if (m.hidden) modalOpener = document.activeElement;
+    m.hidden = false;
+    var first = m.querySelector("input, select") || focusables(m)[0];
+    if (first) first.focus();
+  }
+
+  function closeModal(m) {
+    if (m.hidden) return;
+    m.hidden = true;
+    var target = modalOpener && document.contains(modalOpener) ? modalOpener : $("#tabs");
+    modalOpener = null;
+    target.focus();
+  }
+
+  function trapFocus(m, e) {
+    var items = focusables(m);
+    if (!items.length) return;
+    var first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
   /* ---------------------------------------------------------------- 删除 */
@@ -363,8 +438,8 @@
         list.appendChild(h("dt", { text: label }));
         list.appendChild(h("dd", {}, [typeof value === "string" ? document.createTextNode(value) : value]));
       }
+      $("#detail-title").textContent = w.title;
       row("ID", w.id);
-      row("标题", w.title);
       row("大小", w.size_formatted);
       row("类型", w.type_label);
       row("年龄分级", w.content_rating_label);
@@ -381,7 +456,7 @@
             return h("li", { text: "用户 " + s.user_id + " · 订阅时间 " + formatTime(s.time_subscribed) + " · " + (s.is_active ? "活跃" : "本地已禁用") });
           }))
         : "无用户订阅记录");
-      $("#detail-modal").hidden = false;
+      openModal($("#detail-modal"));
     });
   }
 
@@ -400,7 +475,7 @@
       if (res.success) {
         state.selected.delete(w.id);
         notify("成功删除 1 个壁纸", "success");
-        $("#detail-modal").hidden = true;
+        closeModal($("#detail-modal"));
         Promise.all([loadUsers(), refreshAll()]);
       } else {
         notify(res.message || "删除失败", "error");
@@ -538,7 +613,7 @@
       $("#cfg-userdata").value = c.steam_userdata_path;
       $("#cfg-port").value = c.server.port;
       $("#cfg-debug").checked = !!c.server.debug;
-      $("#config-modal").hidden = false;
+      openModal($("#config-modal"));
     });
   }
 
@@ -553,7 +628,7 @@
     busy($("#btn-config-save"), api("/api/config", jsonRequest("POST", body))).then(function (res) {
       if (!res.success) { notify("保存失败: " + (res.error || ""), "error"); return; }
       notify(res.message || "配置保存成功", "success");
-      $("#config-modal").hidden = true;
+      closeModal($("#config-modal"));
       state.selected.clear();
       resetPages();
       loadConfigState().then(function () { return Promise.all([loadUsers(), refreshAll()]); });
@@ -605,11 +680,15 @@
     $("#btn-delete-one").addEventListener("click", deleteFromDetail);
     document.querySelectorAll(".modal").forEach(function (m) {
       m.addEventListener("click", function (e) {
-        if (e.target === m || e.target.hasAttribute("data-close")) m.hidden = true;
+        if (e.target === m || e.target.closest("[data-close]")) closeModal(m);
       });
+      m.addEventListener("keydown", function (e) { if (e.key === "Tab") trapFocus(m, e); });
     });
-    document.querySelectorAll(".modal-close, .modal [data-close]").forEach(function (b) {
-      b.addEventListener("click", function () { b.closest(".modal").hidden = true; });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      var open = document.querySelector(".modal:not([hidden])");
+      if (open) closeModal(open);
+      $("#history-menu").hidden = true;
     });
   }
 
