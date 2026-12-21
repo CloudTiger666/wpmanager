@@ -9,3 +9,4 @@ config.json.bak
 config.json.tmp
 search_history.json
 search_history.json.tmp
+extracted/

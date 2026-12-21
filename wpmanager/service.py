@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import steam, wallpapers
+from . import repkg, steam, wallpapers
 from .config import ConfigStore
 from .wallpapers import WallpaperDisk
 
@@ -294,6 +294,32 @@ class WallpaperService:
     def preview_file(self, wid: str) -> Path | None:
         folder = self.disk().folder_for(wid)
         return self.disk_cache.preview(folder) if folder else None
+
+    # ------------------------------------------------------------ 解包
+    def extract_items(self, ids: Any) -> list[repkg.ExtractItem]:
+        """把请求里的壁纸 ID 解析成解包条目。路径只由内容目录和 ID 拼出,不接受前端传来的路径。
+
+        只允许场景类型;没有 scene.pkg 的壁纸照常返回(pkg 为 None),由任务把它标为跳过。
+        """
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            raise repkg.RepkgError("ids 必须是非空的壁纸 ID 列表")
+        ids = list(dict.fromkeys(ids))
+        if len(ids) > repkg.MAX_IDS:
+            raise repkg.RepkgError(f"一次最多解包 {repkg.MAX_IDS} 个壁纸")
+        disk = self.disk()
+        items = []
+        for wid in ids:
+            folder = disk.folder_for(wid)
+            if folder is None:
+                raise repkg.RepkgError(f"壁纸 {wid} 不存在")
+            meta = self.disk_cache.meta(folder)
+            if meta.type != "scene":
+                raise repkg.RepkgError(f"壁纸 {wid} 不是场景类型,只有场景壁纸可以解包")
+            pkg = folder / repkg.PKG_NAME
+            items.append(repkg.ExtractItem(
+                wid, meta.title, pkg if pkg.is_file() else None, folder / repkg.EXTRACT_DIR_NAME
+            ))
+        return items
 
     # ------------------------------------------------------------ 删除/打开
     def delete(self, wid: str) -> bool:

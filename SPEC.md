@@ -322,6 +322,7 @@
 | `content_path` | 可选，覆盖内容目录。网页弹窗不编辑它 |
 | `preview` | 对象。目前使用 `show`（布尔，默认 `true`）：预览图开关，仅在调试模式下能在页面关闭。其余键原样存取 |
 | `theme` | 字符串，`light` 或 `dark`，默认 `light`：界面主题（本实现新增，见 6.1） |
+| `repkg` | 对象，解包选项（本实现新增，见 6.2）：`copy_project`（布尔，默认 `true`）、`overwrite`（布尔，默认 `false`）、`no_tex_convert`（布尔，默认 `false`）、`only_exts`、`ignore_exts`（字符串，默认 `""`） |
 
 - 配置文件示例（README）：
   - `steam_library_path` 为 `F:\SteamLibrary\steamapps\workshop\content\431960`。
@@ -331,12 +332,12 @@
 
 **`GET /api/config`**
 
-- 返回 `data` 对象，包含上表**全部六个键**。
-- 未设置的键输出默认值：字符串键输出 `""`，`preview` 输出 `{}`，`theme` 输出 `light`，`server` 输出当前生效的 host、port、debug。
+- 返回 `data` 对象，包含上表**全部键**。
+- 未设置的键输出默认值：字符串键输出 `""`，`preview` 输出 `{}`，`theme` 输出 `light`，`server` 输出当前生效的 host、port、debug，`repkg` 输出带默认值的完整对象。
 
 **`POST /api/config`**（正文 JSON）
 
-- 只持久化白名单键：`steam_library_path`、`steam_userdata_path`、`workshop_file`、`content_path`、`server`、`preview`、`theme`。`theme` 不是 `light`/`dark` 时返回 400。其他键（如 `evil`）**静默忽略**，不写入文件，也不出现在 GET 结果里。**[观察]**
+- 只持久化白名单键：`steam_library_path`、`steam_userdata_path`、`workshop_file`、`content_path`、`server`、`preview`、`theme`、`repkg`。`theme` 不是 `light`/`dark` 时返回 400；`repkg` 的字段类型不对、或 `only_exts`/`ignore_exts` 含字母数字、点、下划线、逗号以外的字符时返回 400（`server`、`repkg` 都按字段合并，只改请求里出现的字段）。其他键（如 `evil`）**静默忽略**，不写入文件，也不出现在 GET 结果里。**[观察]**
 - 成功：HTTP 200，`{"success": true, "message": "配置保存成功"}`。
 - 请求正文为空对象或空：HTTP 400，`{"success": false, "error": "请求数据为空"}`。
 - 写入前把**当前**配置文件备份为同目录的 `config.json.bak`，然后写新文件。**[观察，开发与打包均如此]**
@@ -505,6 +506,43 @@
 - **明亮/暗色主题**：顶部栏有主题切换按钮（明亮模式显示月亮图标，暗色模式显示太阳图标），点击即时切换并写入 `theme`。
   - 页面渲染时就按 `theme` 设置 `<html data-theme>`，刷新后不会闪一下另一种主题。默认 `light`。
   - 保存失败时提示错误，当前页面保持已切换的主题。
+
+### 6.2 解包(RePKG)（本实现新增）
+
+这一节不是参考项目的行为，是本实现自己的功能。它调用第三方命令行工具 [RePKG](https://github.com/notscuffed/RePKG)（作者 NotScuffed，MIT 许可证，随程序分发的是未经修改的官方 v0.4.0-alpha `RePKG.exe`），把场景壁纸里的 `scene.pkg` 解成文件，并把 `.tex` 转成图片。来源与许可见 [ATTRIBUTION.md](ATTRIBUTION.md)。
+
+**适用对象**：只有 `project.json` 里 `type` 为 `scene`（大小写不敏感）的壁纸。其他类型一律拒绝。
+
+**界面**
+
+- 详情弹窗：场景壁纸显示「解包」按钮，其他类型不显示。
+- 批量解包：「已订阅」「未订阅」两个标签页的工具栏各有「批量解包」按钮。进入后出现选择条（全选本页场景、已选数量、解包选中、退出批量解包），只有场景壁纸出现勾选框，其他壁纸变暗且不可选。选择在翻页、搜索、筛选后保留，切换标签页或开始解包后退出批量模式。批量模式下未订阅栏的删除勾选框隐藏。
+- 解包弹窗：开始前显示选项（复制项目文件、覆盖已有文件、不把 TEX 转成图片、仅提取/忽略扩展名）、保存位置和将要解包的壁纸；开始后隐藏选项，显示每个壁纸的状态和实时日志，运行中有「取消任务」。只有一张壁纸时，结束后有「打开输出目录」。同一时间只有一个任务，已有任务在运行时再次点击解包会直接显示它的进度。开始时使用的选项会写回 `repkg` 配置，下次沿用。
+
+**输出位置**：每张壁纸的结果写在它自己的目录里，固定为 `<内容目录>/<id>/extracted`。没有总输出目录，也不能由请求指定路径。删除该壁纸时，这个文件夹会一起被删除。列表里的占用大小包含这些文件。预览图查找会跳过这个文件夹，避免把解出的贴图当成预览图。
+
+**`POST /api/extract`**，正文 `{"ids": ["<id>", ...], "options": {...}}`
+
+- `ids`：非空的字符串列表，去重后最多 500 个；每个 ID 必须是内容目录下存在的壁纸，且为场景类型。否则 HTTP 400，不启动任何进程。接口不接受路径，输入路径只由内容目录、ID 和固定文件名 `scene.pkg` 拼出。
+- `options`：可选，字段同 `repkg` 配置，按 4.2 的规则校验，覆盖配置里的值，但不写回配置。
+- 没有 `scene.pkg` 的场景壁纸不报错，任务里标为 `skipped`。
+- 找不到随程序分发的 `RePKG.exe`：HTTP 500。已有任务在运行：HTTP 409。某一张壁纸的 `extracted` 目录创建失败时，这一张记为失败，其余继续。
+- 成功时 `data` 是任务快照（同下）。壁纸按请求顺序逐个处理，一个失败不影响后面的。
+- 命令为 `RePKG.exe extract [-c] [--overwrite] [--no-tex-convert] [-e <exts>] [-i <exts>] -o <输出子目录> <scene.pkg>`，所有值作为独立参数传递，不经过 shell。
+
+**`GET /api/extract/<job>?since=<n>`**，`<job>` 可以用 `current` 表示最近一个任务
+
+- `data`：`{id, status, output_dir, items, counts, log, next}`。`output_dir` 在只有一张壁纸时是它的 `extracted` 目录，多张时为空字符串。每条 `items` 的 `dir` 是该壁纸的 `extracted` 目录。
+  - `status`：`running`、`done`、`cancelled`。
+  - `items`：`[{id, title, status, message, dir}]`，`status` 为 `pending`、`running`、`ok`、`failed`、`skipped`、`cancelled`。
+  - `log`：从第 `since` 行起的日志行；`next` 是下次传给 `since` 的值。日志在内存里最多保留 5000 行，更早的行被丢弃，`since` 小于保留的最早行时从最早行开始返回。
+- 任务不存在（或已被淘汰，只保留最近 5 个）：HTTP 404。
+
+**判定成功**：RePKG 退出码为 0 **且**输出里出现 `Done` 行。RePKG 对不存在的输入文件也返回 0，所以只看退出码会把失败当成成功；损坏的 PKG 同样不会打印 `Done`。
+
+**`DELETE /api/extract/<job>`**：取消。终止正在运行的子进程，未开始的壁纸标为 `cancelled`，已经写出的文件**不删除**。对已结束的任务无害，返回当前快照。
+
+**`POST /api/extract/<job>/open-output`**：任务只有一张壁纸时，在资源管理器里打开它的 `extracted` 目录。多张壁纸没有一个总目录，返回 HTTP 400。目录打不开时的响应格式同 `open-folder`。
 
 ## 7. 给新实现的汇总要求
 

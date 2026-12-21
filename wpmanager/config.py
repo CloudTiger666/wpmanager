@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -18,11 +19,25 @@ CONFIG_KEYS = (
     "server",
     "preview",
     "theme",
+    "repkg",
 )
 STRING_KEYS = ("steam_library_path", "steam_userdata_path", "workshop_file", "content_path")
 DEFAULT_SERVER = {"host": "127.0.0.1", "port": 6789, "debug": True}
 THEMES = ("light", "dark")
 DEFAULT_THEME = "light"
+# 解包(RePKG)选项。结果固定写到各壁纸目录下的 extracted 子目录。
+DEFAULT_REPKG = {
+    "copy_project": True,
+    "overwrite": False,
+    "no_tex_convert": False,
+    "only_exts": "",
+    "ignore_exts": "",
+}
+REPKG_BOOL_KEYS = ("copy_project", "overwrite", "no_tex_convert")
+REPKG_EXT_KEYS = ("only_exts", "ignore_exts")
+# 扩展名过滤会作为命令行参数传给 RePKG:只允许字母数字、点、下划线和逗号,
+# 因此不可能以 - 开头而被当成选项
+_EXTS_RE = re.compile(r"[A-Za-z0-9_.,]*")
 
 
 class ConfigError(ValueError):
@@ -66,6 +81,30 @@ def _normalize_server(value: Any) -> dict[str, Any]:
     return out
 
 
+def normalize_repkg(value: Any) -> dict[str, Any]:
+    """校验 repkg 对象,只返回请求里出现的已知键;未知键静默忽略。"""
+    if not isinstance(value, dict):
+        raise ConfigError("repkg 必须是对象")
+    out: dict[str, Any] = {}
+    for key in REPKG_BOOL_KEYS:
+        if key in value:
+            if not isinstance(value[key], bool):
+                raise ConfigError(f"repkg.{key} 必须是布尔值")
+            out[key] = value[key]
+    for key in REPKG_EXT_KEYS:
+        if key in value:
+            v = value[key]
+            if v is None:
+                v = ""
+            if not isinstance(v, str):
+                raise ConfigError(f"repkg.{key} 必须是字符串")
+            v = v.strip().replace(" ", "")
+            if not _EXTS_RE.fullmatch(v):
+                raise ConfigError(f"repkg.{key} 只能包含字母、数字、点、下划线和逗号")
+            out[key] = v
+    return out
+
+
 def _validate(payload: dict[str, Any]) -> dict[str, Any]:
     """从请求里取出白名单键并校验类型;其余键静默忽略。"""
     clean: dict[str, Any] = {}
@@ -85,6 +124,8 @@ def _validate(payload: dict[str, Any]) -> dict[str, Any]:
             if value not in THEMES:
                 raise ConfigError("theme 只能是 light 或 dark")
             clean[key] = value
+        elif key == "repkg":
+            clean[key] = normalize_repkg(value)
         else:  # preview
             if not isinstance(value, dict):
                 raise ConfigError("preview 必须是对象")
@@ -95,10 +136,10 @@ def _validate(payload: dict[str, Any]) -> dict[str, Any]:
 def _apply(base: dict[str, Any], clean: dict[str, Any]) -> dict[str, Any]:
     merged = copy.deepcopy(base)
     for key, value in clean.items():
-        if key == "server":
-            server = dict(merged.get("server") or {}) if isinstance(merged.get("server"), dict) else {}
-            server.update(value)
-            merged["server"] = server
+        if key in ("server", "repkg"):  # 对象型配置按字段合并
+            part = dict(merged[key]) if isinstance(merged.get(key), dict) else {}
+            part.update(value)
+            merged[key] = part
         else:
             merged[key] = copy.deepcopy(value)
     return merged
@@ -129,6 +170,13 @@ class ConfigStore:
         out["preview"] = preview if isinstance(preview, dict) else {}
         theme = data.get("theme")
         out["theme"] = theme if theme in THEMES else DEFAULT_THEME
+        repkg = dict(DEFAULT_REPKG)
+        if isinstance(data.get("repkg"), dict):
+            try:  # 手写的坏配置按默认值处理
+                repkg.update(normalize_repkg(data["repkg"]))
+            except ConfigError:
+                pass
+        out["repkg"] = repkg
         return out
 
     def get_str(self, key: str) -> str:

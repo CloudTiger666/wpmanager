@@ -17,6 +17,12 @@
     debug: false,        // 配置中的调试模式
     showPreview: true,   // 预览图开关(仅调试模式下可关闭)
     preview: {},         // 配置里的 preview 对象(保存时原样带回)
+    repkg: {},           // 配置里的解包选项
+    extractMode: null,   // 批量解包模式所在的栏("subscribed" / "unsubscribed"),null 表示未开启
+    extractSel: new Map(), // 批量解包选中的 ID -> 标题,翻页后保留
+    extractPending: [],  // 解包弹窗里等待开始的壁纸 [{id, title}]
+    extractFromBatch: false, // 当前待开始的解包来自批量选择(开始后退出批量模式)
+    job: null,           // 正在跟踪的解包任务 {id, next, fails, timer}
     loading: 0,          // 进行中的加载数
     listSeq: 0,          // 列表请求序号,丢弃过期响应
   };
@@ -255,7 +261,22 @@
         ]),
       ]),
     ]);
-    if (kind === "unsubscribed") {
+    if (state.extractMode === kind) {
+      // 批量解包模式:只有场景壁纸能选,其余变暗
+      if (item.type === "scene") {
+        var exBox = h("input", { type: "checkbox", class: "card-check", "aria-label": "选择解包 " + item.title });
+        exBox.checked = state.extractSel.has(item.id);
+        exBox.addEventListener("click", function (e) { e.stopPropagation(); });
+        exBox.addEventListener("change", function () {
+          if (exBox.checked) state.extractSel.set(item.id, item.title); else state.extractSel.delete(item.id);
+          updateExtractBar();
+        });
+        card.appendChild(h("label", { class: "card-check-wrap", onclick: function (e) { e.stopPropagation(); } }, [exBox]));
+      } else {
+        card.classList.add("not-extractable");
+        card.title = "只有场景类型的壁纸可以解包";
+      }
+    } else if (kind === "unsubscribed") {
       var box = h("input", { type: "checkbox", class: "card-check" });
       box.checked = state.selected.has(item.id);
       box.addEventListener("click", function (e) { e.stopPropagation(); });
@@ -344,6 +365,7 @@
 
   /* ---------------------------------------------------------------- 标签页 */
   function switchTab(tab) {
+    if (state.extractMode && state.extractMode !== tab) exitExtractMode();
     state.tab = tab;
     document.querySelectorAll(".tab").forEach(function (t) {
       t.classList.toggle("active", t.dataset.tab === tab);
@@ -393,7 +415,7 @@
       .reduce(function (chain, id) {
         return chain.then(function () {
           return api("/api/wallpapers/" + encodeURIComponent(id), { method: "DELETE" }).then(function (res) {
-            if (res.success) { ok++; state.selected.delete(id); }
+            if (res.success) { ok++; state.selected.delete(id); state.extractSel.delete(id); }
           });
         });
       }, Promise.resolve())
@@ -456,6 +478,7 @@
             return h("li", { text: "用户 " + s.user_id + " · 订阅时间 " + formatTime(s.time_subscribed) + " · " + (s.is_active ? "活跃" : "本地已禁用") });
           }))
         : "无用户订阅记录");
+      $("#btn-extract").hidden = w.type !== "scene";
       openModal($("#detail-modal"));
     });
   }
@@ -474,6 +497,7 @@
     api("/api/wallpapers/" + encodeURIComponent(w.id), { method: "DELETE" }).then(function (res) {
       if (res.success) {
         state.selected.delete(w.id);
+        state.extractSel.delete(w.id);
         notify("成功删除 1 个壁纸", "success");
         closeModal($("#detail-modal"));
         Promise.all([loadUsers(), refreshAll()]);
@@ -488,6 +512,238 @@
     api("/api/wallpapers/" + state.detail.id + "/open-folder", { method: "POST" }).then(function (res) {
       notify(res.message || (res.success ? "已打开" : "打开失败"), res.success ? "success" : "error");
     });
+  }
+
+  /* ---------------------------------------------------------------- 解包(RePKG) */
+  var STATUS_CHIPS = {
+    pending: ["等待中", ""], running: ["解包中", ""], ok: ["完成", "ok"],
+    failed: ["失败", "danger"], skipped: ["跳过", "warn"], cancelled: ["已取消", "warn"],
+  };
+
+  /* 批量模式:进入后只有场景壁纸出现勾选框 */
+  function extractBar(kind) { return document.querySelector('[data-extract-bar="' + kind + '"]'); }
+
+  function enterExtractMode(kind) {
+    state.extractMode = kind;
+    state.extractSel = new Map();
+    extractBar(kind).hidden = false;
+    document.querySelector('[data-extract-enter="' + kind + '"]').hidden = true;
+    renderGrid(kind);
+    updateExtractBar();
+  }
+
+  function exitExtractMode() {
+    var kind = state.extractMode;
+    if (!kind) return;
+    state.extractMode = null;
+    state.extractSel = new Map();
+    extractBar(kind).hidden = true;
+    document.querySelector('[data-extract-enter="' + kind + '"]').hidden = false;
+    if (state.data[kind]) renderGrid(kind);
+  }
+
+  function pageScenes(kind) {
+    var col = state.data[kind];
+    return col ? col.wallpapers.filter(function (w) { return w.type === "scene"; }) : [];
+  }
+
+  function updateExtractBar() {
+    var kind = state.extractMode;
+    if (!kind) return;
+    var scenes = pageScenes(kind);
+    var onPage = scenes.filter(function (w) { return state.extractSel.has(w.id); }).length;
+    var all = document.querySelector('[data-extract-all="' + kind + '"]');
+    all.checked = scenes.length > 0 && onPage === scenes.length;
+    all.indeterminate = !all.checked && onPage > 0;
+    all.disabled = scenes.length === 0;
+    document.querySelector('[data-extract-count="' + kind + '"]').textContent = "已选 " + state.extractSel.size + " 个";
+  }
+
+  function toggleExtractAll(kind, checked) {
+    pageScenes(kind).forEach(function (w) {
+      if (checked) state.extractSel.set(w.id, w.title); else state.extractSel.delete(w.id);
+    });
+    renderGrid(kind);
+    updateExtractBar();
+  }
+
+  function startBatchExtract(kind) {
+    var items = [];
+    state.extractSel.forEach(function (title, id) { items.push({ id: id, title: title }); });
+    if (!items.length) { notify("请先勾选要解包的场景壁纸", "warning"); return; }
+    state.extractFromBatch = true;
+    openExtract(items);
+  }
+
+  /* 弹窗 */
+  function renderExtractItems(items) {
+    var ul = $("#extract-items");
+    ul.innerHTML = "";
+    items.forEach(function (it) {
+      var chip = STATUS_CHIPS[it.status] || STATUS_CHIPS.pending;
+      ul.appendChild(h("li", {}, [
+        h("span", { class: "chip " + chip[1], text: chip[0] }),
+        h("span", { class: "ex-title", title: (it.title || "") + " (" + it.id + ")", text: (it.title || "ID: " + it.id) + " · " + it.id }),
+        it.message ? h("span", { class: "ex-msg", text: it.message }) : null,
+      ]));
+    });
+  }
+
+  function outputHint(items) {
+    items = items || state.extractPending;
+    if (items.length === 1) return "该壁纸目录下的 extracted 文件夹";
+    return "每张壁纸自己的目录下的 extracted 文件夹";
+  }
+
+  /* 开始前:显示选项和将要解包的壁纸 */
+  function showExtractSetup() {
+    var items = state.extractPending;
+    var r = state.repkg;
+    $("#extract-title").textContent = items.length === 1 ? "解包:" + (items[0].title || items[0].id) : "批量解包场景壁纸";
+    $("#extract-summary").textContent = "将解包 " + items.length + " 个场景壁纸(解出 scene.pkg 里的文件,并把 TEX 转成图片)。解包由 RePKG 完成。";
+    $("#ex-copy").checked = r.copy_project !== false;
+    $("#ex-overwrite").checked = !!r.overwrite;
+    $("#ex-notex").checked = !!r.no_tex_convert;
+    $("#ex-only").value = r.only_exts || "";
+    $("#ex-ignore").value = r.ignore_exts || "";
+    $("#extract-options").hidden = false;
+    $("#extract-outdir").textContent = outputHint();
+    renderExtractItems(items.map(function (it) { return { id: it.id, title: it.title, status: "pending", message: "" }; }));
+    $("#extract-log").hidden = true;
+    $("#extract-log").textContent = "";
+    $("#btn-extract-start").hidden = false;
+    $("#btn-extract-cancel").hidden = true;
+    $("#btn-extract-open").hidden = true;
+  }
+
+  /* 运行中/结束后:隐藏选项,显示进度和日志 */
+  function showExtractRun(running) {
+    $("#extract-options").hidden = true;
+    $("#extract-log").hidden = false;
+    $("#btn-extract-start").hidden = true;
+    $("#btn-extract-cancel").hidden = !running;
+    $("#btn-extract-open").hidden = running;
+  }
+
+  function applyJob(data) {
+    var log = $("#extract-log");
+    if (data.log.length) {
+      var atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      log.textContent += data.log.join("\n") + "\n";
+      if (atBottom) log.scrollTop = log.scrollHeight;
+    }
+    state.job.next = data.next;
+    $("#extract-outdir").textContent = data.items.length === 1 ? data.items[0].dir : outputHint(data.items);
+    $("#extract-title").textContent = data.items.length === 1
+      ? "解包:" + (data.items[0].title || data.items[0].id)
+      : "批量解包场景壁纸(" + data.items.length + " 个)";
+    var c = data.counts || {};
+    var done = (c.ok || 0) + (c.failed || 0) + (c.skipped || 0) + (c.cancelled || 0);
+    $("#extract-summary").textContent = data.status === "running"
+      ? "正在解包… 已处理 " + done + " / " + data.items.length
+      : data.status === "cancelled" ? "任务已取消。" : "任务已结束。";
+    renderExtractItems(data.items);
+  }
+
+  function finishJob(data) {
+    showExtractRun(false);
+    var c = data.counts || {};
+    if (data.status === "cancelled") {
+      notify("解包已取消", "warning");
+    } else {
+      var text = "解包完成:成功 " + (c.ok || 0) + ",失败 " + (c.failed || 0) + ",跳过 " + (c.skipped || 0);
+      notify(text, !c.failed && c.ok ? "success" : "warning");
+    }
+    $("#btn-extract-open").hidden = data.items.length !== 1 || !(c.ok || c.failed || c.cancelled);
+  }
+
+  function pollExtract() {
+    var job = state.job;
+    if (!job) return;
+    api("/api/extract/" + job.id + "?since=" + job.next).then(function (res) {
+      if (state.job !== job) return; // 已经换成别的任务
+      if (!res.success) {
+        job.fails++;
+        if (job.fails >= 5) {
+          state.job = null;
+          showExtractRun(false);
+          $("#btn-extract-open").hidden = true;
+          notify("无法获取解包进度: " + (res.error || "未知错误"), "error");
+        } else {
+          job.timer = setTimeout(pollExtract, 1000);
+        }
+        return;
+      }
+      job.fails = 0;
+      applyJob(res.data);
+      if (res.data.status === "running") job.timer = setTimeout(pollExtract, 500);
+      else finishJob(res.data);
+    });
+  }
+
+  function attachJob(data) {
+    if (state.job && state.job.timer) clearTimeout(state.job.timer);
+    state.job = { id: data.id, next: 0, fails: 0, timer: null };
+    $("#extract-log").textContent = "";
+    showExtractRun(data.status === "running");
+    applyJob(data);
+    if (data.status === "running") state.job.timer = setTimeout(pollExtract, 500);
+    else finishJob(data);
+  }
+
+  /* 入口:单个(详情)和批量共用。同一时间只有一个任务,已有任务在跑时直接显示它 */
+  function openExtract(items) {
+    api("/api/extract/current").then(function (res) {
+      if (res.success && res.data.status === "running") {
+        notify("已有解包任务正在运行,显示它的进度", "info");
+        attachJob(res.data);
+      } else {
+        state.extractPending = items;
+        showExtractSetup();
+      }
+      openModal($("#extract-modal"));
+    });
+  }
+
+  function startExtract() {
+    var opts = {
+      copy_project: $("#ex-copy").checked,
+      overwrite: $("#ex-overwrite").checked,
+      no_tex_convert: $("#ex-notex").checked,
+      only_exts: $("#ex-only").value.trim(),
+      ignore_exts: $("#ex-ignore").value.trim(),
+    };
+    var ids = state.extractPending.map(function (it) { return it.id; });
+    busy($("#btn-extract-start"), api("/api/extract", jsonRequest("POST", { ids: ids, options: opts }))).then(function (res) {
+      if (!res.success) { notify("解包失败: " + (res.error || "未知错误"), "error"); return; }
+      state.repkg = Object.assign({}, state.repkg, opts); // 下次打开时沿用这次的选项
+      api("/api/config", jsonRequest("POST", { repkg: opts }));
+      attachJob(res.data);
+      if (state.extractMode && state.extractFromBatch) exitExtractMode(); // 选中的壁纸已交给任务
+    });
+  }
+
+  function cancelExtract() {
+    if (!state.job) return;
+    busy($("#btn-extract-cancel"), api("/api/extract/" + state.job.id, { method: "DELETE" })).then(function (res) {
+      if (!res.success) notify("取消失败: " + (res.error || ""), "error");
+      // 状态由轮询刷新
+    });
+  }
+
+  function openExtractOutput() {
+    if (!state.job) return;
+    api("/api/extract/" + state.job.id + "/open-output", { method: "POST" }).then(function (res) {
+      notify(res.message || (res.success ? "已打开" : "打开失败"), res.success ? "success" : "error");
+    });
+  }
+
+  function extractFromDetail() {
+    var w = state.detail;
+    if (!w) return;
+    state.extractFromBatch = false;
+    closeModal($("#detail-modal"));
+    openExtract([{ id: w.id, title: w.title }]);
   }
 
   /* ---------------------------------------------------------------- 搜索 */
@@ -546,6 +802,7 @@
     state.debug = !!(c.server && c.server.debug);
     state.preview = c.preview && typeof c.preview === "object" ? c.preview : {};
     state.showPreview = state.preview.show !== false;
+    state.repkg = c.repkg && typeof c.repkg === "object" ? c.repkg : {};
     $("#preview-toggle-wrap").hidden = !state.debug;
     $("#preview-toggle").checked = state.showPreview;
   }
@@ -671,6 +928,22 @@
     $("#btn-browse-userdata").addEventListener("click", function (e) {
       browseDirectory("userdata", $("#cfg-userdata"), e.currentTarget);
     });
+    document.querySelectorAll("[data-extract-enter]").forEach(function (b) {
+      b.addEventListener("click", function () { enterExtractMode(b.dataset.extractEnter); });
+    });
+    document.querySelectorAll("[data-extract-exit]").forEach(function (b) {
+      b.addEventListener("click", exitExtractMode);
+    });
+    document.querySelectorAll("[data-extract-start]").forEach(function (b) {
+      b.addEventListener("click", function () { startBatchExtract(b.dataset.extractStart); });
+    });
+    document.querySelectorAll("[data-extract-all]").forEach(function (b) {
+      b.addEventListener("change", function () { toggleExtractAll(b.dataset.extractAll, b.checked); });
+    });
+    $("#btn-extract").addEventListener("click", extractFromDetail);
+    $("#btn-extract-start").addEventListener("click", startExtract);
+    $("#btn-extract-cancel").addEventListener("click", cancelExtract);
+    $("#btn-extract-open").addEventListener("click", openExtractOutput);
     $("#btn-search").addEventListener("click", doSearch);
     $("#search-input").addEventListener("keydown", function (e) { if (e.key === "Enter") doSearch(); });
     $("#btn-history").addEventListener("click", toggleHistory);

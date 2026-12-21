@@ -8,10 +8,10 @@ from typing import Any
 from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from . import dialogs, paths, steam, wallpapers
-from .config import ConfigError, ConfigStore
+from . import dialogs, paths, repkg, steam, wallpapers
+from .config import ConfigError, ConfigStore, normalize_repkg
 from .history import HistoryStore
-from .service import WallpaperService
+from .service import WallpaperService, open_in_file_manager, parse_int
 from .steam import SubscriptionCache
 
 log = logging.getLogger(__name__)
@@ -29,11 +29,16 @@ def _fail(error: str, status: int):
     return jsonify({"success": False, "error": error}), status
 
 
-def create_app(config: dict[str, Any] | None = None, data_dir: str | Path | None = None) -> Flask:
+def create_app(
+    config: dict[str, Any] | None = None,
+    data_dir: str | Path | None = None,
+    extractor: repkg.ExtractManager | None = None,
+) -> Flask:
     """创建应用。
 
-    config:   运行期覆盖的配置键(仅白名单键有效,不会写入文件),便于测试注入。
-    data_dir: 配置与搜索历史所在目录;省略时按运行环境取默认数据目录。
+    config:    运行期覆盖的配置键(仅白名单键有效,不会写入文件),便于测试注入。
+    data_dir:  配置与搜索历史所在目录;省略时按运行环境取默认数据目录。
+    extractor: 解包任务管理器;省略时使用随程序分发的 RePKG.exe,测试可注入假实现。
     """
     res = paths.resource_dir()
     app = Flask(
@@ -47,6 +52,8 @@ def create_app(config: dict[str, Any] | None = None, data_dir: str | Path | None
     history = HistoryStore(paths.history_path(data))
     app.extensions["wp_config"] = store
     app.extensions["wp_service"] = service
+    extractor = extractor or repkg.ExtractManager()
+    app.extensions["wp_extract"] = extractor
     app.extensions["wp_history"] = history
     app.extensions["wp_data_dir"] = data
 
@@ -88,6 +95,46 @@ def create_app(config: dict[str, Any] | None = None, data_dir: str | Path | None
     @app.post("/api/wallpapers/<wid>/open-folder")
     def open_folder(wid: str):
         if service.open_folder(wid):
+            return jsonify({"success": True, "message": "Folder opened successfully"})
+        return jsonify({"success": False, "message": "Failed to open folder"})
+
+    # ------------------------------------------------------------ 解包(RePKG)
+    @app.post("/api/extract")
+    def start_extract():
+        payload = request.get_json(silent=True)
+        payload = payload if isinstance(payload, dict) else {}
+        try:
+            opts = store.snapshot()["repkg"]
+            if "options" in payload:
+                opts = {**opts, **normalize_repkg(payload["options"])}
+            items = service.extract_items(payload.get("ids"))
+            job = extractor.start(items, opts)
+        except (ConfigError, repkg.RepkgError) as exc:
+            return _fail(str(exc), getattr(exc, "status", 400))
+        return _ok(job)
+
+    @app.get("/api/extract/<job_id>")
+    def extract_status(job_id: str):
+        since = request.args.get("since", "0")
+        try:
+            return _ok(extractor.snapshot(job_id, parse_int(since, 0)))
+        except repkg.RepkgError as exc:
+            return _fail(str(exc), exc.status)
+
+    @app.delete("/api/extract/<job_id>")
+    def extract_cancel(job_id: str):
+        try:
+            return _ok(extractor.cancel(job_id))
+        except repkg.RepkgError as exc:
+            return _fail(str(exc), exc.status)
+
+    @app.post("/api/extract/<job_id>/open-output")
+    def extract_open_output(job_id: str):
+        try:
+            folder = extractor.item_dir(job_id)
+        except repkg.RepkgError as exc:
+            return _fail(str(exc), exc.status)
+        if folder.is_dir() and open_in_file_manager(str(folder)):
             return jsonify({"success": True, "message": "Folder opened successfully"})
         return jsonify({"success": False, "message": "Failed to open folder"})
 

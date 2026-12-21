@@ -15,6 +15,8 @@ TYPE_LABELS = {"scene": "场景", "video": "视频", "web": "网页"}
 RATING_LABELS = {"Everyone": "大众级", "Questionable": "家长指导级", "Mature": "成人级(R-18)"}
 UNKNOWN_TYPE_LABEL = "未知"
 UNRATED_LABEL = "未分级"
+# 解包结果放在壁纸目录下的这个子目录。预览图查找跳过它,避免把解出的贴图当成预览图。
+EXTRACT_DIR_NAME = "extracted"
 
 # 标准名(preview.*)与回退扫描使用不同的扩展名优先级,这是规格要求
 STANDARD_PREVIEW_EXTS = ("jpg", "jpeg", "png", "gif", "webp", "bmp", "tga")
@@ -133,7 +135,9 @@ def find_preview(folder: Path) -> Path | None:
 
     # 第 2 步:递归扫描,扩展名优先级不同,且排除 >50MiB 的文件
     candidates: list[tuple[int, int, tuple[str, ...], str, str]] = []
-    for dirpath, _dirs, files in os.walk(folder):
+    for dirpath, dirnames, files in os.walk(folder):
+        if os.path.normcase(dirpath) == os.path.normcase(os.fspath(folder)):
+            dirnames[:] = [d for d in dirnames if d.lower() != EXTRACT_DIR_NAME]
         rel = os.path.relpath(dirpath, folder)
         parts = () if rel == "." else tuple(p.lower() for p in Path(rel).parts)
         for name in files:

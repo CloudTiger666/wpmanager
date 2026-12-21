@@ -238,6 +238,24 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(-
 .detail-list code { font-family: var(--font-mono); font-size: 12px; background: var(--color-surface); border-radius: var(--radius-sm); padding: 2px 6px; }
 .subs { margin: 0; padding-left: 18px; }
 
+/* 解包:批量选择条与解包弹窗 */
+.extract-bar { padding: var(--space-2) var(--space-3); background: var(--color-info-soft); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.extract-note { color: var(--color-muted-foreground); font-size: 13px; margin: 0; }
+#extract-summary { margin-bottom: var(--space-3); }
+.card.not-extractable { opacity: .45; }
+.extract-opts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin-bottom: var(--space-4); }
+.extract-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-4); }
+.extract-out { margin: var(--space-2) 0 var(--space-3); color: var(--color-muted-foreground); font-size: 13px; overflow-wrap: anywhere; }
+.extract-out code { font-family: var(--font-mono); font-size: 12px; background: var(--color-surface); border-radius: var(--radius-sm); padding: 2px 6px; margin-left: 4px; }
+.extract-items { list-style: none; margin: 0 0 var(--space-3); padding: 0; max-height: 180px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.extract-items:empty { display: none; }
+.extract-items li { display: flex; align-items: center; gap: var(--space-3); padding: 6px var(--space-3); border-bottom: 1px solid var(--color-border); }
+.extract-items li:last-child { border-bottom: 0; }
+.extract-items .ex-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.extract-items .ex-msg { color: var(--color-muted-foreground); font-size: 12px; }
+.extract-log { height: 220px; margin: 0; padding: var(--space-3); overflow: auto; background: var(--color-media); color: var(--color-foreground); border: 1px solid var(--color-border); border-radius: var(--radius-md); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .extract-filters { grid-template-columns: 1fr; } }
+
 .path-row { display: flex; gap: 6px; }
 .path-row input { flex: 1; min-width: 0; }
 

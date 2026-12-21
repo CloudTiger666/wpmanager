@@ -14,6 +14,7 @@
 - **分页**：每页 10 / 20 / 50 条。
 - **详情**：查看类型、分级、路径、各用户的订阅时间和本地禁用状态，可直接打开所在文件夹。
 - **清理**：删除壁纸文件夹。批量删除只出现在“未订阅”标签页。
+- **解包（RePKG）**：把场景壁纸的 `scene.pkg` 解成文件，并把 `.tex` 纹理转成图片。详情里的「解包」按钮处理单个壁纸；两个标签页的「批量解包」可勾选多个壁纸一起解，且只有场景类型能被勾选。后台运行，实时显示日志，可随时取消。解包由第三方工具 [RePKG](https://github.com/notscuffed/RePKG) 完成，见下文「解包」。
 - **导出**：把已订阅或未订阅列表导出为 UTF-8（带 BOM）的 CSV。
 - **存储统计**：数量、占用空间，以及可释放空间（即未订阅壁纸的占用）。
 - **网页配置**：在页面里修改内容目录、`userdata` 路径、端口和调试开关。内容目录可以点「自动查找」，也可以点「浏览…」用系统对话框选择。
@@ -61,11 +62,22 @@ C:\Program Files (x86)\Steam\steamapps\workshop\content\431960
 | `content_path` | 可选，覆盖内容目录 |
 | `preview` | `{ "show": true }`，预览图开关。只在调试模式下能在页面里关闭；默认显示 |
 | `theme` | 界面主题，`"light"`（明亮，默认）或 `"dark"`（暗色）。页面右上角的按钮可切换并自动保存 |
+| `repkg` | 解包选项：`copy_project`（默认 `true`）、`overwrite`、`no_tex_convert`、`only_exts`、`ignore_exts`。在解包弹窗里改，并会记住上次的选择 |
 
 - 从源码运行时，配置和搜索历史放在项目根目录。
 - 打包后的 exe 把它们放在 `%APPDATA%\wpmanager\`，不写在 exe 旁边。
 - 保存配置时，旧文件会先备份为 `config.json.bak`。端口和调试开关需要重启才生效。
 - 服务默认只监听本机。它没有登录认证，请不要把端口暴露到局域网或公网。
+
+## 解包
+
+解包功能调用仓库里 `vendor\RePKG.exe`，它是 [NotScuffed](https://github.com/notscuffed) 开发的开源工具 [RePKG](https://github.com/notscuffed/RePKG)（MIT 许可证）的官方发布版 v0.4.0-alpha，**未经修改**。本项目只把它当作外部命令行程序调用，不包含它的源代码，也没有做过逆向。感谢原作者，详见 [ATTRIBUTION.md](ATTRIBUTION.md)。
+
+- 只有 **场景（scene）** 类型的壁纸有 `scene.pkg`，所以只有它们能解包。视频和网页类型的壁纸本来就是普通文件。
+- 每张壁纸解到它自己的目录下：`...\431960\<壁纸ID>\extracted`。这些文件算进该壁纸的占用，删除壁纸时会一起删掉。
+- 同一时间只运行一个解包任务。取消会终止 RePKG 进程，已经写出的文件不会删除。
+- RePKG 对不存在的输入文件也返回退出码 0，所以程序以「退出码为 0 且输出了 `Done`」作为成功的判据。
+- 解包得到的内容版权属于壁纸原作者，请仅用于个人学习、研究或备份自己已订阅的壁纸，未经授权不要商用或再分发。
 
 ## 打包
 
@@ -74,7 +86,7 @@ pip install pyinstaller
 build.bat
 ```
 
-产物是单文件 `dist\wpmanager.exe`，已带上模板、静态资源、默认配置，以及第三方许可证声明。
+产物是单文件 `dist\wpmanager.exe`，已带上模板、静态资源、默认配置、`RePKG.exe`，以及第三方许可证声明。
 
 查看内置的第三方许可证声明：
 
@@ -90,8 +102,9 @@ wpmanager.exe --licenses
 python -m pytest
 ```
 
-测试覆盖订阅判定、筛选与分页、删除边界（含路径穿越）、CSV 导出、配置与搜索历史、内容目录查找与目录选择接口等行为。
-前端交互没有自动化测试（预览图开关、加载态、选择框等只做了静态检查或未验证），详见 [VERIFICATION.md](VERIFICATION.md)。
+测试覆盖订阅判定、筛选与分页、删除边界（含路径穿越）、CSV 导出、配置与搜索历史、内容目录查找与目录选择接口、解包任务（命令拼装、只允许场景类型、输出目录约束、取消、日志）等行为。
+解包测试大多用假进程，另有几个会真正启动 `vendor\RePKG.exe` 解一个手工生成的 PKG（非 Windows 或缺少 exe 时跳过）。
+前端交互没有自动化测试（预览图开关、加载态、选择框、解包弹窗等只做了静态检查或手工验证），详见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 接口
 
@@ -109,6 +122,10 @@ python -m pytest
 | GET | `/api/steam-paths` | 实际使用的 `userdata` 与内容目录 |
 | GET | `/api/detect-paths` | 自动查找到的内容目录列表与 `userdata` 目录 |
 | POST | `/api/browse-directory` | 弹出系统文件夹选择框（仅 Windows），`kind` 为 `content` 或 `userdata` |
+| POST | `/api/extract` | 解包场景壁纸，正文 `{"ids": [...], "options": {...}}`，返回任务快照 |
+| GET | `/api/extract/<job>` | 任务状态和日志，`since` 参数增量读取；`<job>` 可用 `current` |
+| DELETE | `/api/extract/<job>` | 取消任务 |
+| POST | `/api/extract/<job>/open-output` | 在资源管理器中打开输出目录 |
 | GET / POST | `/api/config` | 读取 / 保存配置 |
 | GET / POST / DELETE | `/api/search-history` | 搜索历史 |
 
@@ -120,7 +137,8 @@ python -m pytest
 app.py              开发入口
 launcher.py         启动器（打包入口，自动打开浏览器）
 wpmanager/          后端：配置、路径、Steam 解析与目录查找、壁纸扫描、服务层、
-                    系统目录选择框（dialogs.py）、Flask 路由
+                    系统目录选择框（dialogs.py）、解包任务（repkg.py）、Flask 路由
+vendor/             第三方 RePKG.exe（未修改）及其许可证文本
 templates/ static/  前端页面
 tests/              pytest 测试
 SPEC.md             行为规格
@@ -132,5 +150,7 @@ ATTRIBUTION.md      参考来源与署名
 
 本项目是独立实现，思路参考了 [ecokayiza/Wallpaper_Manager](https://github.com/ecokayiza/Wallpaper_Manager)，
 **不是**它的 fork 或二次开发版本，也不包含它的代码。详见 [ATTRIBUTION.md](ATTRIBUTION.md)。
+
+解包功能使用第三方工具 [RePKG](https://github.com/notscuffed/RePKG)（NotScuffed，MIT 许可证），以未修改的 `vendor\RePKG.exe` 随程序分发，不含其源代码。许可证和署名见 [ATTRIBUTION.md](ATTRIBUTION.md) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
 本项目以 [MIT 许可证](LICENSE) 发布。

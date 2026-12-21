@@ -104,10 +104,20 @@
 
   <section class="pane" id="pane-subscribed" role="tabpanel" aria-labelledby="tab-subscribed">
     <div class="toolbar">
+      <button class="btn" data-extract-enter="subscribed" title="选择多个场景壁纸,用 RePKG 解包">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>批量解包
+      </button>
       <span class="spacer"></span>
       <button class="btn" data-export="subscribed">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>导出列表
       </button>
+    </div>
+    <div class="toolbar extract-bar" data-extract-bar="subscribed" hidden>
+      <label class="check"><input type="checkbox" data-extract-all="subscribed"> 全选本页场景</label>
+      <span class="selected-count" data-extract-count="subscribed" role="status"></span>
+      <button class="btn primary" data-extract-start="subscribed">解包选中</button>
+      <button class="btn" data-extract-exit="subscribed">退出批量解包</button>
+      <span class="extract-note">只有场景类型的壁纸可以选择</span>
     </div>
     <div class="grid" id="grid-subscribed"></div>
     <div class="pager" id="pager-subscribed"></div>
@@ -121,10 +131,20 @@
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>删除选中
       </button>
       <button class="btn danger" id="btn-delete-all">删除全部</button>
+      <button class="btn" data-extract-enter="unsubscribed" title="选择多个场景壁纸,用 RePKG 解包">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>批量解包
+      </button>
       <span class="spacer"></span>
       <button class="btn" data-export="unsubscribed">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>导出列表
       </button>
+    </div>
+    <div class="toolbar extract-bar" data-extract-bar="unsubscribed" hidden>
+      <label class="check"><input type="checkbox" data-extract-all="unsubscribed"> 全选本页场景</label>
+      <span class="selected-count" data-extract-count="unsubscribed" role="status"></span>
+      <button class="btn primary" data-extract-start="unsubscribed">解包选中</button>
+      <button class="btn" data-extract-exit="unsubscribed">退出批量解包</button>
+      <span class="extract-note">只有场景类型的壁纸可以选择</span>
     </div>
     <div class="grid" id="grid-unsubscribed"></div>
     <div class="pager" id="pager-unsubscribed"></div>
@@ -141,6 +161,9 @@
     <div class="modal-actions">
       <button class="btn" id="btn-open-folder">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>打开所在文件夹
+      </button>
+      <button class="btn" id="btn-extract" title="用 RePKG 解包 scene.pkg 并把 TEX 转成图片" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>解包
       </button>
       <button class="btn danger" id="btn-delete-one">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>删除
@@ -175,6 +198,39 @@
     <div class="modal-actions">
       <button class="btn" data-close>取消</button>
       <button class="btn primary" id="btn-config-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 解包弹窗:上半部分是选项(开始前),下半部分是进度和日志 -->
+<div class="modal" id="extract-modal" hidden>
+  <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="extract-title">
+    <button class="modal-close" data-close aria-label="关闭">&times;</button>
+    <h2 id="extract-title">解包场景壁纸</h2>
+    <p class="extract-note" id="extract-summary"></p>
+    <div id="extract-options">
+      <div class="extract-opts">
+        <label class="check"><input id="ex-copy" type="checkbox"> 复制项目文件(project.json)</label>
+        <label class="check"><input id="ex-overwrite" type="checkbox"> 覆盖已有文件</label>
+        <label class="check"><input id="ex-notex" type="checkbox"> 不把 TEX 转成图片</label>
+      </div>
+      <div class="extract-filters">
+        <label class="field">仅提取扩展名(逗号分隔,留空为全部)
+          <input id="ex-only" type="text" placeholder="例如 json,png" autocomplete="off">
+        </label>
+        <label class="field">忽略扩展名(逗号分隔)
+          <input id="ex-ignore" type="text" placeholder="例如 tex" autocomplete="off">
+        </label>
+      </div>
+    </div>
+    <div class="extract-out">保存位置:<code id="extract-outdir"></code></div>
+    <ul class="extract-items" id="extract-items"></ul>
+    <pre class="extract-log" id="extract-log" aria-live="off" hidden></pre>
+    <div class="modal-actions">
+      <button class="btn" id="btn-extract-open" hidden>打开输出目录</button>
+      <button class="btn danger" id="btn-extract-cancel" hidden>取消任务</button>
+      <button class="btn primary" id="btn-extract-start">开始解包</button>
+      <button class="btn" data-close>关闭</button>
     </div>
   </div>
 </div>

@@ -19,7 +19,9 @@ def test_get_config_returns_all_keys_with_defaults(tmp_path):
     data = client.get("/api/config").get_json()["data"]
     assert data == {
         "steam_library_path": "", "steam_userdata_path": "", "workshop_file": "", "content_path": "",
-        "server": {"host": "127.0.0.1", "port": 6789, "debug": True}, "preview": {}, "theme": "light"}
+        "server": {"host": "127.0.0.1", "port": 6789, "debug": True}, "preview": {}, "theme": "light",
+        "repkg": {"copy_project": True, "overwrite": False, "no_tex_convert": False,
+                  "only_exts": "", "ignore_exts": ""}}
 
 
 def test_theme_defaults_to_light_and_is_persisted_and_rendered(tmp_path):
