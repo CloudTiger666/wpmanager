@@ -9,5 +9,12 @@
   "preview": {
     "show": false
   },
-  "theme": "light"
+  "theme": "light",
+  "repkg": {
+    "copy_project": true,
+    "overwrite": false,
+    "no_tex_convert": false,
+    "only_exts": "",
+    "ignore_exts": ""
+  }
 }
