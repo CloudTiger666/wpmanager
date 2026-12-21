@@ -513,6 +513,7 @@
   }
 
   function browseDirectory(kind, input, btn) {
+    notify("已打开文件夹选择框,请在弹出的窗口中选择", "info");
     busy(btn, api("/api/browse-directory", jsonRequest("POST", { kind: kind, initial: input.value.trim() })))
       .then(function (res) {
         if (!res.success) { notify(res.error || "无法打开目录选择对话框", "error"); return; }
