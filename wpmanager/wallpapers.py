@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shutil
-import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -90,15 +89,22 @@ def read_project(folder: Path) -> ProjectMeta:
 
 def folder_size(folder: Path) -> int:
     """目录内所有普通文件(含子目录)的字节数之和。符号链接不计入,也不进入链接指向的目录。"""
+    # Windows 上 DirEntry.stat() 直接取自目录枚举结果,省掉逐个文件的 lstat 系统调用
     total = 0
-    for dirpath, _subdirs, names in os.walk(folder, followlinks=False):
-        for name in names:
-            try:
-                info = os.lstat(os.path.join(dirpath, name))
-            except OSError:
-                continue
-            if stat.S_ISREG(info.st_mode):
-                total += info.st_size
+    stack = [os.fspath(folder)]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return total
 
 
@@ -146,6 +152,50 @@ def find_preview(folder: Path) -> Path | None:
     if not candidates:
         return None
     return Path(min(candidates)[4])
+
+
+def _stamp(path: str, with_size: bool = False):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size) if with_size else info.st_mtime_ns
+
+
+class DiskCache:
+    """按修改时间缓存每个壁纸目录的大小、project.json 解析结果与预览图位置。
+
+    大小与预览图以壁纸目录本身的 mtime 为准:顶层文件的增删、替换会让缓存失效,
+    但只改动子目录里的文件不会。project.json 以它自己的 mtime 与大小为准。
+    """
+
+    def __init__(self):
+        self._sizes: dict[str, tuple[int, int]] = {}
+        self._metas: dict[str, tuple[tuple[int, int], ProjectMeta]] = {}
+        self._previews: dict[str, tuple[int, Path | None]] = {}
+
+    @staticmethod
+    def _get(store: dict, key: str, stamp, compute):
+        if stamp is None:
+            return compute()
+        hit = store.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        value = compute()
+        store[key] = (stamp, value)
+        return value
+
+    def size(self, folder: Path) -> int:
+        key = os.fspath(folder)
+        return self._get(self._sizes, key, _stamp(key), lambda: folder_size(folder))
+
+    def meta(self, folder: Path) -> ProjectMeta:
+        key = os.path.join(folder, "project.json")
+        return self._get(self._metas, key, _stamp(key, with_size=True), lambda: read_project(folder))
+
+    def preview(self, folder: Path) -> Path | None:
+        key = os.fspath(folder)
+        return self._get(self._previews, key, _stamp(key), lambda: find_preview(folder))
 
 
 class WallpaperDisk:

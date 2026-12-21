@@ -6,6 +6,7 @@ import math
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,9 @@ log = logging.getLogger(__name__)
 
 PAGE_SIZES = (10, 20, 50)
 DEFAULT_PAGE_SIZE = 20
+
+# 扫描目录是 I/O 密集型,多线程可并行等待磁盘
+_POOL = ThreadPoolExecutor(max_workers=8)
 
 
 def parse_int(value: Any, default: int) -> int:
@@ -58,6 +62,7 @@ class WallpaperService:
     def __init__(self, config: ConfigStore, cache: steam.SubscriptionCache | None = None):
         self.config = config
         self.cache = cache or steam.SubscriptionCache()
+        self.disk_cache = wallpapers.DiskCache()
 
     # ------------------------------------------------------------ 路径
     def content_dir(self) -> Path | None:
@@ -132,9 +137,9 @@ class WallpaperService:
         meta: wallpapers.ProjectMeta | None = None,
         size: int | None = None,
     ) -> dict[str, Any]:
-        meta = meta or wallpapers.read_project(folder)
-        size = wallpapers.folder_size(folder) if size is None else size
-        preview = wallpapers.find_preview(folder)
+        meta = meta or self.disk_cache.meta(folder)
+        size = self.disk_cache.size(folder) if size is None else size
+        preview = self.disk_cache.preview(folder)
         by_users, total_users = self._user_counts(wid, users)
         return {
             "id": wid,
@@ -155,6 +160,10 @@ class WallpaperService:
             "total_users": total_users,
         }
 
+    @staticmethod
+    def _map(fn, folders: dict[str, Path]) -> dict[str, Any]:
+        return dict(zip(folders, _POOL.map(fn, folders.values())))
+
     # ------------------------------------------------------------ 列表
     def list_wallpapers(self, args) -> dict[str, Any]:
         user = args.get("user") or "all"
@@ -172,15 +181,14 @@ class WallpaperService:
         subscribed_ids, unsubscribed_ids = self.split_by_view(ids, users, user)
 
         folders = {wid: disk.content_dir / wid for wid in subscribed_ids | unsubscribed_ids}
-        metas: dict[str, wallpapers.ProjectMeta] = {}
+        sizes = self._map(self.disk_cache.size, folders)
         filtering = bool(search or wtype or rating)
+        metas = self._map(self.disk_cache.meta, folders) if filtering else {}
 
         def passes_filters(wid: str) -> bool:
             if not filtering:
                 return True
-            meta = metas.get(wid)
-            if meta is None:
-                meta = metas[wid] = wallpapers.read_project(folders[wid])
+            meta = metas[wid]
             if search:
                 title = meta.title if meta.title is not None else f"ID: {wid}"
                 if search not in title.lower():
@@ -199,12 +207,8 @@ class WallpaperService:
                     return False
             return True
 
-        sizes: dict[str, int] = {}
-
         def column(id_set: set[str], page: int, is_subscribed: bool) -> dict[str, Any]:
             selected = [wid for wid in id_set if passes_filters(wid)]
-            for wid in selected:
-                sizes[wid] = wallpapers.folder_size(folders[wid])
             selected.sort(key=lambda w: (-sizes[w], int(w)))
             total = len(selected)
             if page_size == 0:
@@ -213,10 +217,12 @@ class WallpaperService:
                 total_pages = max(1, math.ceil(total / page_size))
                 page = min(page, total_pages)
                 chunk = selected[(page - 1) * page_size : page * page_size]
-            items = [
-                self._item(wid, folders[wid], is_subscribed, users, metas.get(wid), sizes[wid])
-                for wid in chunk
-            ]
+            items = list(
+                _POOL.map(
+                    lambda wid: self._item(wid, folders[wid], is_subscribed, users, metas.get(wid), sizes[wid]),
+                    chunk,
+                )
+            )
             return {
                 "total": total,
                 "page": page,
@@ -235,9 +241,10 @@ class WallpaperService:
         disk = self.disk()
         ids = disk.list_ids()
         subscribed_ids, unsubscribed_ids = self.split_by_view(ids, self._users(), user or "all")
+        sizes = self._map(self.disk_cache.size, {w: disk.content_dir / w for w in subscribed_ids | unsubscribed_ids})
 
         def bucket(id_set: set[str]) -> dict[str, Any]:
-            size = sum(wallpapers.folder_size(disk.content_dir / w) for w in id_set)
+            size = sum(sizes[w] for w in id_set)
             return {"count": len(id_set), "size": size, "size_formatted": wallpapers.format_size(size)}
 
         total_ids = subscribed_ids | unsubscribed_ids
@@ -286,7 +293,7 @@ class WallpaperService:
     # ------------------------------------------------------------ 预览
     def preview_file(self, wid: str) -> Path | None:
         folder = self.disk().folder_for(wid)
-        return wallpapers.find_preview(folder) if folder else None
+        return self.disk_cache.preview(folder) if folder else None
 
     # ------------------------------------------------------------ 删除/打开
     def delete(self, wid: str) -> bool:

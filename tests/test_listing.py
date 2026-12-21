@@ -250,6 +250,18 @@ def test_pages_partition_a_column_in_size_order(many):
     assert sizes == sorted(sizes, reverse=True)
 
 
+def test_disk_changes_show_up_despite_cache(populated):
+    assert item(populated, "100004")["title"] == "ID: 100004"
+    before = item(populated, "100004")["size"]
+    folder = populated.content / "100004"
+    (folder / "project.json").write_text('{"title": "Renamed"}', encoding="utf-8")
+    (folder / "extra.bin").write_bytes(b"x" * 700)
+    w = item(populated, "100004")
+    assert w["title"] == "Renamed"
+    assert w["size"] == before + 700 + len('{"title": "Renamed"}')
+    assert "100004" in all_ids(populated, "&search=renamed")
+
+
 def test_malformed_requests_never_return_500(populated):
     for q in ("page_size=abc&page=xyz", "subscribed_page=%00", "page_size=9999999999999999999999",
               "unsubscribed_page=1e9", "user=%E4%BD%A0%E5%A5%BD"):
