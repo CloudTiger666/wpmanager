@@ -58,6 +58,49 @@ def rating_label(rating: str | None) -> str:
     return RATING_LABELS.get(rating, UNRATED_LABEL) if rating is not None else UNRATED_LABEL
 
 
+# 创意工坊标签里的分级。与 project.json 的 contentrating 用同一套三个值。
+_RATING_TAGS = frozenset(RATING_LABELS)
+
+
+def rating_in_tags(tags: str) -> str | None:
+    """从逗号分隔的工坊标签里取出分级。多个分级时用最后一个。"""
+    found = None
+    for part in tags.split(","):
+        part = part.strip()
+        if part in _RATING_TAGS:
+            found = part
+    return found
+
+
+def read_workshop_ratings(path: Path) -> dict[str, str]:
+    """读取壁纸引擎 workshopcache.json，返回 {壁纸 ID: 分级标签}。
+
+    只收录带 Everyone / Questionable / Mature 标签的条目。文件缺失或损坏时返回空字典，
+    调用方再退回 project.json。
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
+        return {}
+    items = data.get("wallpapers") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return {}
+    ratings: dict[str, str] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        wid = item.get("workshopid")
+        if isinstance(wid, int):
+            wid = str(wid)
+        tags = item.get("tags")
+        if not isinstance(wid, str) or not isinstance(tags, str):
+            continue
+        rating = rating_in_tags(tags)
+        if rating is not None:
+            ratings[wid] = rating
+    return ratings
+
+
 @dataclass
 class ProjectMeta:
     title: str | None = None  # None 表示缺失

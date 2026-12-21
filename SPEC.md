@@ -45,7 +45,7 @@
 |---|---|
 | `title` | 字符串。**缺失**时输出为 `ID: <目录名>`。空字符串 `""` 与纯空白字符串原样保留，不回退 |
 | `type` | 输出时转成小写。缺失或不可解析时输出 `null`。标签映射：`scene`→场景，`video`→视频，`web`→网页，其他任何值（含 `application`）和 `null`→未知。原始小写值仍在 `type` 字段里保留 |
-| `contentrating` | 输出字段名为 `content_rating`，**区分大小写，不做规范化**。缺失时输出 `null`。标签映射：`Everyone`→大众级，`Questionable`→家长指导级，`Mature`→成人级(R-18)，其他任何值（含小写的 `mature`、`Weird`）和 `null`→未分级 |
+| `contentrating` | 输出字段名为 `content_rating`，**区分大小写，不做规范化**。缺失时输出 `null`。标签映射：`Everyone`→大众级，`Questionable`→家长指导级，`Mature`→成人级(R-18)，其他任何值（含小写的 `mature`、`Weird`）和 `null`→未分级。若内容目录同库的 `steamapps/common/wallpaper_engine/bin/workshopcache.json` 里该壁纸的标签含有 `Everyone`、`Questionable` 或 `Mature`，用这个标签覆盖 `project.json`（多个时取最后一个）。缓存文件不存在、损坏、没有该条目，或标签里没有这三档分级时，仍用 `project.json` |
 | 大小 | 目录内**所有文件**（含 `project.json`、子目录中的文件）的字节数之和 |
 | 大小文本 | 以 1024 为进制。单位依次为 `B`、`KB`、`MB`，更大的单位应自然延续。保留 1 位小数，例如 `0.0 B`、`500.0 KB`、`1004.1 KB`、`2.9 MB`。`GB` 以上 **[未验证]** |
 
@@ -146,7 +146,7 @@
 | `user` | 取 `all` 或省略时，结果是所有用户订阅的并集；取某个 Steam 用户 ID 时，只看该用户 |
 | `search` | 标题子串，**不区分大小写**（含非 ASCII 字母）。首尾空白会被去掉。匹配的是**对外显示的标题**，所以回退标题 `ID: 100004` 也能被搜到，搜 `ID:` 会命中所有无标题壁纸。有真实标题的壁纸**不能**用 ID 数字搜到 |
 | `wallpaper_type` | 空：不筛选。`scene`、`video`、`web`：与输出的小写 `type` 精确相等。`none`：`type` 缺失的壁纸。任何其他字面值（如 `application`）也按精确相等匹配。**参数值区分大小写**，`SCENE` 不匹配任何项 |
-| `content_rating` | 空：不筛选。`Everyone`、`Questionable`、`Mature`：与原始值精确相等，**区分大小写**。`none`：`contentrating` 缺失的壁纸。其他字面值也按精确相等匹配 |
+| `content_rating` | 空：不筛选。`Everyone`、`Questionable`、`Mature`：与上表得出的有效分级精确相等，**区分大小写**。`none`：有效分级缺失的壁纸。其他字面值也按精确相等匹配 |
 | `subscribed_page` / `unsubscribed_page` | 两栏各自的页码，从 1 开始 |
 | `page` | 旧参数。同时作用于两栏，但被各栏的专用参数覆盖 |
 | `page_size` | 见 2.3 |

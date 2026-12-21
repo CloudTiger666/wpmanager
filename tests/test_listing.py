@@ -1,4 +1,5 @@
 """规格 §0.3、§2:元数据、列表、筛选、分页。"""
+import json
 import os
 
 import pytest
@@ -176,6 +177,45 @@ def test_empty_string_type_and_rating_match_neither_none_nor_standard_values(env
 def test_filters_combine_with_and(populated):
     assert all_ids(populated, "&search=a&wallpaper_type=video&content_rating=Mature") == ["100002"]
     assert all_ids(populated, "&search=alpha&wallpaper_type=video") == []
+
+
+def _write_workshop_cache(env, wallpapers=None, raw=None):
+    path = env.steam / "steamapps" / "common" / "wallpaper_engine" / "bin" / "workshopcache.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = raw if raw is not None else json.dumps({"wallpapers": wallpapers})
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_workshop_cache_rating_overrides_project_json_and_falls_back(env):
+    make_wallpaper(env.content, "100", {"title": "raised", "type": "video", "contentrating": "Everyone"})
+    make_wallpaper(env.content, "101", {"title": "untouched", "type": "video", "contentrating": "Everyone"})
+    make_wallpaper(env.content, "102", {"title": "filled", "type": "video"})
+    make_wallpaper(env.content, "103", {"title": "no rating tag", "type": "video", "contentrating": "Questionable"})
+    make_wallpaper(env.content, "104", {"title": "lowercase tag", "type": "video", "contentrating": "Everyone"})
+    cache = _write_workshop_cache(env, [
+        {"workshopid": "100", "tags": "Wallpaper, Video, 2560 x 1440, Girls, Mature, Workshop"},
+        {"workshopid": "102", "tags": "Everyone,Mature"},  # 多个分级取最后一个
+        {"workshopid": "103", "tags": "Wallpaper,Video,Girls"},
+        {"workshopid": "104", "tags": "mature"},  # 小写不是工坊分级标签
+        {"workshopid": 105, "tags": "Mature"},  # 不在磁盘上
+    ])
+    env.start()
+
+    assert (item(env, "100")["content_rating"], item(env, "100")["content_rating_label"]) == ("Mature", "成人级(R-18)")
+    assert item(env, "101")["content_rating"] == "Everyone"  # 缓存里没有这条
+    assert item(env, "102")["content_rating"] == "Mature"
+    assert item(env, "103")["content_rating"] == "Questionable"
+    assert item(env, "104")["content_rating"] == "Everyone"
+    assert all_ids(env, "&content_rating=Mature") == ["100", "102"]
+    assert all_ids(env, "&content_rating=Everyone") == ["101", "104"]
+    assert all_ids(env, "&content_rating=none") == []
+
+    cache.write_text("{ not json", encoding="utf-8")
+    assert item(env, "100")["content_rating"] == "Everyone"  # 损坏的缓存退回 project.json
+
+    _write_workshop_cache(env, [{"workshopid": "100", "tags": "Questionable"}])
+    assert item(env, "100")["content_rating"] == "Questionable"  # 文件更新后重新读取
 
 
 def test_filters_apply_to_each_column_total(populated):

@@ -63,6 +63,7 @@ class WallpaperService:
         self.config = config
         self.cache = cache or steam.SubscriptionCache()
         self.disk_cache = wallpapers.DiskCache()
+        self._rating_cache: tuple | None = None
 
     # ------------------------------------------------------------ 路径
     def content_dir(self) -> Path | None:
@@ -101,6 +102,30 @@ class WallpaperService:
 
     def disk(self) -> WallpaperDisk:
         return WallpaperDisk(self.content_dir())
+
+    def _workshop_ratings(self) -> dict[str, str]:
+        """创意工坊当前分级。缓存文件按 mtime 与大小失效；没有文件时退回空表。"""
+        content = self.content_dir()
+        if content is None:
+            return {}
+        # 内容目录是 .../steamapps/workshop/content/431960，缓存与它同库。
+        path = content.parent.parent.parent / "common" / "wallpaper_engine" / "bin" / "workshopcache.json"
+        try:
+            info = path.stat()
+        except OSError:
+            return {}
+        key = (os.fspath(path), info.st_mtime_ns, info.st_size)
+        hit = self._rating_cache
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        ratings = wallpapers.read_workshop_ratings(path)
+        self._rating_cache = (key, ratings)
+        return ratings
+
+    def _content_rating(self, wid: str, meta: wallpapers.ProjectMeta) -> str | None:
+        """工坊缓存里的分级优先；没有这条缓存时用 project.json。"""
+        cached = self._workshop_ratings().get(wid)
+        return cached if cached is not None else meta.content_rating
 
     # ------------------------------------------------------------ 订阅视图
     @staticmethod
@@ -141,13 +166,14 @@ class WallpaperService:
         size = self.disk_cache.size(folder) if size is None else size
         preview = self.disk_cache.preview(folder)
         by_users, total_users = self._user_counts(wid, users)
+        rating = self._content_rating(wid, meta)
         return {
             "id": wid,
             "title": meta.title if meta.title is not None else f"ID: {wid}",
             "type": meta.type,
             "type_label": wallpapers.type_label(meta.type),
-            "content_rating": meta.content_rating,
-            "content_rating_label": wallpapers.rating_label(meta.content_rating),
+            "content_rating": rating,
+            "content_rating_label": wallpapers.rating_label(rating),
             "size": size,
             "size_formatted": wallpapers.format_size(size),
             "path": os.path.abspath(folder),
@@ -200,10 +226,11 @@ class WallpaperService:
                 elif meta.type != wtype:
                     return False
             if rating:
+                current = self._content_rating(wid, meta)
                 if rating == "none":
-                    if meta.content_rating is not None:
+                    if current is not None:
                         return False
-                elif meta.content_rating != rating:
+                elif current != rating:
                     return False
             return True
 
