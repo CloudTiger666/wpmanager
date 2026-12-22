@@ -35,11 +35,13 @@ python app.py
 
 然后在浏览器打开 <http://127.0.0.1:6789>。
 
-如果希望启动后自动打开浏览器，并关闭调试和热重载，用启动器：
+如果希望以独立软件窗口运行（不打开浏览器，并关闭调试和热重载），用启动器：
 
 ```powershell
 python launcher.py
 ```
+
+启动器用 [pywebview](https://pywebview.flowrl.com/)（Windows 上基于系统自带的 Edge WebView2 运行时）开一个原生窗口显示页面，关闭窗口即退出程序。如果 pywebview 或 WebView2 不可用，会退回到自动打开默认浏览器。配置的端口被占用时，启动器会自动换一个空闲端口。
 
 首次使用请先在页面的配置里确认**内容目录**，它应当直接指向 `431960` 这一层，例如：
 
@@ -86,7 +88,9 @@ pip install pyinstaller
 build.bat
 ```
 
-产物是单文件 `dist\wpmanager.exe`，已带上模板、静态资源、默认配置、`RePKG.exe`，以及第三方许可证声明。
+产物是单文件 `dist\wpmanager.exe`，双击即以独立窗口运行（无控制台黑窗，窗口和 exe 图标为 `assets\icon.ico`，与网页左上角的蓝色图标一致）。已带上模板、静态资源、默认配置、`RePKG.exe`，以及第三方许可证声明。运行需要 Windows 10/11 自带的 WebView2 运行时。
+
+图标由 `python tools/make_icon.py` 生成。
 
 查看内置的第三方许可证声明：
 
@@ -135,7 +139,8 @@ python -m pytest
 
 ```text
 app.py              开发入口
-launcher.py         启动器（打包入口，自动打开浏览器）
+launcher.py         启动器（打包入口，用原生窗口显示页面）
+assets/ tools/      窗口图标 icon.ico 及其生成脚本
 wpmanager/          后端：配置、路径、Steam 解析与目录查找、壁纸扫描、服务层、
                     系统目录选择框（dialogs.py）、解包任务（repkg.py）、Flask 路由
 vendor/             第三方 RePKG.exe（未修改）及其许可证文本
